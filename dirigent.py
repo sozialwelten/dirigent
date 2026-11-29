@@ -208,6 +208,9 @@ class Dirigent:
             text = self.ausgabe([self.python(self.lesesaal), "tagesbetrieb.py", "--stand"], self.lesesaal)
             treffer = re.search(r"Aufarbeitung \(A\): \d+ erledigt, (\d+) offen", text)
         elif name == "kursaufnahmen":
+            # Ohne Archivplatte fehlen die Prüfsummen, und verkleinerte Fassungen sähen wie Originale aus.
+            if not os.path.ismount(self.archiv_platte):
+                return None, None, None
             return len(self.aufnahmen()), None, None
         else:
             return None, None, None
@@ -729,9 +732,11 @@ def befehl_stand(dirigent, _args):
         print(f"  {name:<14} {'?' if offen is None else offen}")
         if name == "kursaufnahmen":
             auf = dirigent.aufnahmen()
-            print(f"    davon ohne Transkript {sum(dirigent.braucht_transkript(x) for x in auf)}, "
-                  f"noch nicht verkleinert {sum(not dirigent.klein(x).exists() for x in auf)}, "
-                  f"Archivplatte {'bereit' if os.path.ismount(dirigent.archiv_platte) else 'nicht eingehängt'}")
+            if os.path.ismount(dirigent.archiv_platte):
+                print(f"    davon ohne Transkript {sum(dirigent.braucht_transkript(x) for x in auf)}, "
+                      f"noch nicht verkleinert {sum(not dirigent.klein(x).exists() for x in auf)}, Archivplatte bereit")
+            else:
+                print("    Archivplatte nicht eingehängt: ohne sie ist nicht zu erkennen, was schon archiviert ist")
     if dirigent.log_pfad.exists():
         print("\nLetzte Zeilen:")
         for zeile in dirigent.log_pfad.read_text(encoding="utf-8").splitlines()[-6:]:

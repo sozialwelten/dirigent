@@ -59,7 +59,7 @@ Python 3.11 oder neuer, nur die Standardbibliothek. Lesesaal und Zettelkasten mi
 
 ## Ohne Archivplatte
 
-Die Kursaufnahmen brauchen die eingehängte Archivplatte. Nur dort liegen die Prüfsummen, an denen der Dirigent erkennt, dass eine Datei in `video/` schon die verkleinerte Fassung ist. Fehlt die Platte, lässt er die Kursaufnahmen ganz aus und warnt bei `dirigent start` und im Protokoll. Das Transkribieren neuer Aufnahmen zu Beginn des Laufs läuft trotzdem.
+Die Kursaufnahmen brauchen die eingehängte Archivplatte. Nur dort liegen die Prüfsummen, an denen der Dirigent erkennt, dass eine Datei in `video/` schon die verkleinerte Fassung ist. Fehlt die Platte, lässt er die Kursaufnahmen ganz aus und warnt bei `dirigent start` und im Protokoll. `dirigent stand` und der Bericht zeigen die offenen Kursaufnahmen dann als „?“, weil ohne die Prüfsummen jede verkleinerte Fassung wie ein Original aussähe. Das Transkribieren neuer Aufnahmen zu Beginn des Laufs läuft trotzdem.
 
 ## Lokale Einstellungen und Bestandsbericht
 
