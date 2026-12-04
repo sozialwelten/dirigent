@@ -35,6 +35,13 @@ Grenze um mehr als [zeit] nachlauf_minuten, beendet ihn der Dirigent samt aller 
 erst SIGINT, nach je einer Minute SIGTERM und SIGKILL. Die Programme setzen beim nächsten
 Block dort fort, wo ihr Stand steht. Kursaufnahmen haben keine solche Grenze.
 
+Fehler einer Aufgabe: Endet Abschrift, Anreicherung oder Aufarbeitung mit einem Exit-Code
+ungleich 0 und bleiben vom Block noch mindestens [zeit] neustart_mindestens_minuten (Vorgabe 10,
+0 schaltet ab), startet der Dirigent sie einmal neu, bis zur selben Blockgrenze. Nicht nach
+einem Abbruch durch den Dirigenten und nicht nach dem Stoppsignal. Der erste Fehler steht als
+Vorfall im Bericht. Anlass: Am 01.12.2026 endete die Anreicherung nach 72 Minuten mit
+Exit-Code 1, der Rest des Blocks blieb ungenutzt.
+
 Am Ende jedes Laufs: Bericht als Direktnachricht ([nachricht]) und der Fortschritt als Balken
 in den Profilfeldern des Lesesaal-Kontos ([profil]), beides über Skripte des Lesesaals.
 
@@ -60,6 +67,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 PROJEKT = Path(__file__).resolve().parent
+NEUSTART_AUFGABEN = ("abschrift", "anreicherung", "aufarbeitung")
 BERICHT_ZEICHEN = 470  # nachricht.py setzt „@konto “ davor und schneidet nach 490 Zeichen ab
 
 
@@ -101,6 +109,7 @@ class Dirigent:
         self.noscribe_optionen = list(kurs.get("noscribe_optionen", []))
         self.kursplan_pfad = Path(kurs["kursplan"]) if kurs.get("kursplan") else None
         self.nachlauf = timedelta(minutes=int(konf["zeit"].get("nachlauf_minuten", 15)))
+        self.neustart_mindestens = float(konf["zeit"].get("neustart_mindestens_minuten", 10))
         # für den Bericht am Ende eines Laufs
         self.bloecke = []      # (Aufgabe, Sekunden)
         self.vorfaelle = []    # beendete Schritte, Exit-Codes ungleich 0, Warnungen
@@ -272,23 +281,30 @@ class Dirigent:
         if code and not self.beendet:
             self.vorfaelle.append(f"lesesaal Exit-Code {code} ({datetime.now():%H:%M})")
 
-    def fuehre(self, name, ende):
+    def aufruf(self, name, ende):
+        """Befehl und Arbeitsordner einer Aufgabe mit Blockgrenze; die Minuten zählen ab jetzt."""
         minuten = max(1, int((ende - datetime.now()).total_seconds() // 60))
+        if name == "abschrift":
+            return [self.python(self.zettelkasten), "abschreiben.py", "--minuten", str(minuten)], self.zettelkasten
+        if name == "anreicherung":
+            return [self.python(self.zettelkasten), "anreichern.py", "--minuten", str(minuten)], self.zettelkasten
+        return ([self.python(self.lesesaal), "tagesbetrieb.py", "--nur-archiv", "--archiv-bis", f"{ende:%H:%M}"],
+                self.lesesaal)
+
+    def fuehre(self, name, ende):
         self.zustand(aufgabe=name, seit=datetime.now().isoformat(timespec="seconds"),
                      block_bis=ende.isoformat(timespec="minutes"))
         self.log(f"{name} bis {ende:%H:%M}")
-        if name == "abschrift":
-            code, sek = self.aufgabe_ausfuehren(
-                name, [self.python(self.zettelkasten), "abschreiben.py", "--minuten", str(minuten)], self.zettelkasten,
-                frist=ende)
-        elif name == "anreicherung":
-            code, sek = self.aufgabe_ausfuehren(
-                name, [self.python(self.zettelkasten), "anreichern.py", "--minuten", str(minuten)], self.zettelkasten,
-                frist=ende)
-        elif name == "aufarbeitung":
-            code, sek = self.aufgabe_ausfuehren(
-                name, [self.python(self.lesesaal), "tagesbetrieb.py", "--nur-archiv", "--archiv-bis", f"{ende:%H:%M}"],
-                self.lesesaal, frist=ende)
+        if name in NEUSTART_AUFGABEN:
+            code, sek = self.aufgabe_ausfuehren(name, *self.aufruf(name, ende), frist=ende)
+            rest = (ende - datetime.now()).total_seconds() / 60
+            if (code and not self.beendet and not self.gestoppt()
+                    and self.neustart_mindestens > 0 and rest >= self.neustart_mindestens):
+                self.log(f"  {name} endete nach {sek / 60:.0f} min mit Exit-Code {code}, "
+                         f"einmaliger Neustart bis {ende:%H:%M}")
+                self.vorfaelle.append(f"{name} Exit-Code {code} ({datetime.now():%H:%M}), neu gestartet")
+                code, sek_neu = self.aufgabe_ausfuehren(name, *self.aufruf(name, ende), frist=ende)
+                sek += sek_neu
         elif name == "kursaufnahmen":
             code, sek = self.kursaufnahmen(ende)
         else:
