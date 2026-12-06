@@ -8,6 +8,7 @@ bis = "17:30"                          # ab dieser Uhrzeit beginnt keine neue Au
 block_minuten = 90                     # so lange arbeitet eine Aufgabe, bevor die nächste drankommt
 nachlauf_minuten = 15                  # überzieht ein Schritt seine Grenze um mehr, beendet ihn der Dirigent
 neustart_mindestens_minuten = 10       # Aufgabe nach einem Fehler einmal neu starten, wenn vom Block noch so viele Minuten übrig sind; 0 schaltet ab
+sperre_warten_minuten = 2                # belegte Lesesaal-Sperre: so lange warten, dann neu versuchen, bis zur Blockgrenze
 
 [lesesaal]
 ordner = "/home/apollon/Arbeitsmappe_Lokal/Code/lesesaal"

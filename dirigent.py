@@ -46,6 +46,14 @@ einem Abbruch durch den Dirigenten und nicht nach dem Stoppsignal. Der erste Feh
 Vorfall im Bericht. Anlass: Am 01.12.2026 endete die Anreicherung nach 72 Minuten mit
 Exit-Code 1, der Rest des Blocks blieb ungenutzt.
 
+Belegte Sperre: Tagesbetrieb und Aufarbeitung des Lesesaals, Finanzpresse, Abschrift und Anreicherung
+teilen sich die Sperre DATEN/tagesbetrieb.lock des Lesesaals. Bekommt eine Aufgabe sie nicht, endet sie
+mit Exit-Code 5. Das ist kein Fehler: Der Dirigent nennt im Log den Prozess, der die Sperre hält, wartet
+[zeit] sperre_warten_minuten (Vorgabe 2) und versucht es erneut, bis zur Blockgrenze. Erst wenn die Sperre
+zwei Blöcke hintereinander durchgehend belegt war, endet der Lauf mit dieser Begründung. Anlass: Am
+06.12.2026 hielt ein Versand der Finanzpresse von Hand die Sperre, die Aufarbeitung endete zweimal mit
+Exit-Code 1, und der Dirigent beendete den Lauf um 12:09 statt um 21:00 Uhr.
+
 Am Ende jedes Laufs: Bericht als Direktnachricht ([nachricht]) und der Fortschritt als Balken
 in den Profilfeldern des Lesesaal-Kontos ([profil]), beides über Skripte des Lesesaals.
 
@@ -76,6 +84,7 @@ from pathlib import Path
 
 PROJEKT = Path(__file__).resolve().parent
 NEUSTART_AUFGABEN = ("abschrift", "anreicherung", "aufarbeitung")
+SPERRE_BELEGT = 5      # Exit-Code der Aufgaben, wenn die Sperre des Lesesaals belegt ist
 BERICHT_ZEICHEN = 470  # nachricht.py setzt „@konto “ davor und schneidet nach 490 Zeichen ab
 
 
@@ -118,6 +127,9 @@ class Dirigent:
         self.kursplan_pfad = Path(kurs["kursplan"]) if kurs.get("kursplan") else None
         self.nachlauf = timedelta(minutes=int(konf["zeit"].get("nachlauf_minuten", 15)))
         self.neustart_mindestens = float(konf["zeit"].get("neustart_mindestens_minuten", 10))
+        self.sperre_warten = timedelta(minutes=float(konf["zeit"].get("sperre_warten_minuten", 2)))
+        self.lesesaal_sperre = Path(konf["lesesaal"].get("daten", "/mnt/daten/lesesaal")) / "tagesbetrieb.lock"
+        self.block_gesperrt = False   # hat die belegte Sperre den letzten Block ganz verhindert?
         # für den Bericht am Ende eines Laufs
         self.bloecke = []      # (Aufgabe, Sekunden)
         self.vorfaelle = []    # beendete Schritte, Exit-Codes ungleich 0, Warnungen
@@ -131,6 +143,49 @@ class Dirigent:
 
     def gestoppt(self):
         return self.stoppdatei.exists()
+
+    def sperre_halter(self):
+        """Wer die Sperre des Lesesaals hält, aus /proc/locks: „PID Befehl“, sonst „unbekannt“."""
+        try:
+            stat = self.lesesaal_sperre.stat()
+            for zeile in Path("/proc/locks").read_text().splitlines():
+                felder = zeile.split()
+                if len(felder) < 6 or not felder[5].endswith(f":{stat.st_ino}"):
+                    continue
+                pid = felder[4]
+                befehl = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+                teile = befehl.split()
+                kurz = " ".join([Path(teile[1]).name] + teile[2:4]) if len(teile) > 1 else befehl
+                return f"{pid} {kurz}".strip()
+        except OSError:
+            pass
+        return "unbekannt"
+
+    def mit_sperre_warten(self, name, befehl, ordner, ende, frist=None):
+        """Führt eine Aufgabe aus. Endet sie mit SPERRE_BELEGT, wird gewartet und neu versucht, solange bis ende
+        Zeit bleibt. frist ist die Grenze für den Lauf selbst, Vorgabe ende. Gibt (Exit-Code, Sekunden) zurück;
+        die Wartezeit zählt nicht als Laufzeit."""
+        frist = frist or ende
+        code, sek = self.aufgabe_ausfuehren(name, befehl, ordner, frist=frist)
+        versuche = 0
+        while code == SPERRE_BELEGT and not self.beendet and not self.gestoppt() \
+                and datetime.now() + self.sperre_warten < ende:
+            versuche += 1
+            if versuche == 1:
+                self.log(f"  {name}: Sperre des Lesesaals belegt von {self.sperre_halter()}, "
+                         f"neuer Versuch alle {self.sperre_warten.total_seconds() / 60:.0f} min bis {ende:%H:%M}")
+            weiter = datetime.now() + self.sperre_warten
+            while datetime.now() < weiter and not self.gestoppt():
+                time.sleep(10)
+            if self.gestoppt():
+                break
+            code, sek_neu = self.aufgabe_ausfuehren(name, befehl, ordner, frist=frist)
+            sek += sek_neu
+        if versuche and code != SPERRE_BELEGT:
+            self.log(f"  {name}: Sperre nach {versuche} Wartezeit(en) frei")
+        if code == SPERRE_BELEGT:
+            self.log(f"  {name}: Sperre bis zur Blockgrenze belegt von {self.sperre_halter()}")
+        return code, sek
 
     def zustand(self, **werte):
         alt = json.loads(self.zustand_pfad.read_text(encoding="utf-8")) if self.zustand_pfad.exists() else {}
@@ -331,11 +386,15 @@ class Dirigent:
         self.zustand(aufgabe="lesesaal", seit=datetime.now().isoformat(timespec="seconds"))
         self.log("Lesesaal-Tagesbetrieb")
         self.modelle_entladen()
-        code, sek = self.aufgabe_ausfuehren(
-            "lesesaal", [self.python(self.lesesaal), "tagesbetrieb.py", "--ohne-archiv"], self.lesesaal, frist=bis)
+        # warten höchstens einen Block lang, laufen darf der Tagesbetrieb wie bisher bis zum Ende des Laufs
+        code, sek = self.mit_sperre_warten(
+            "lesesaal", [self.python(self.lesesaal), "tagesbetrieb.py", "--ohne-archiv"], self.lesesaal,
+            min(bis, datetime.now() + timedelta(minutes=int(self.konf["zeit"].get("block_minuten", 90)))), frist=bis)
         self.log(f"  Lesesaal fertig nach {sek / 60:.0f} min, Exit-Code {code}")
         self.bloecke.append(("lesesaal", sek))
-        if code and not self.beendet:
+        if code == SPERRE_BELEGT:
+            self.vorfaelle.append(f"Lesesaal-Tagesbetrieb ausgelassen, Sperre belegt ({datetime.now():%H:%M})")
+        elif code and not self.beendet:
             self.vorfaelle.append(f"lesesaal Exit-Code {code} ({datetime.now():%H:%M})")
 
     def aufruf(self, name, ende):
@@ -353,15 +412,18 @@ class Dirigent:
                      block_bis=ende.isoformat(timespec="minutes"))
         self.log(f"{name} bis {ende:%H:%M}")
         self.modelle_entladen()
+        self.block_gesperrt = False
         if name in NEUSTART_AUFGABEN:
-            code, sek = self.aufgabe_ausfuehren(name, *self.aufruf(name, ende), frist=ende)
+            code, sek = self.mit_sperre_warten(name, *self.aufruf(name, ende), ende)
             rest = (ende - datetime.now()).total_seconds() / 60
-            if (code and not self.beendet and not self.gestoppt()
+            if code == SPERRE_BELEGT:
+                self.block_gesperrt = True
+            elif (code and not self.beendet and not self.gestoppt()
                     and self.neustart_mindestens > 0 and rest >= self.neustart_mindestens):
                 self.log(f"  {name} endete nach {sek / 60:.0f} min mit Exit-Code {code}, "
                          f"einmaliger Neustart bis {ende:%H:%M}")
                 self.vorfaelle.append(f"{name} Exit-Code {code} ({datetime.now():%H:%M}), neu gestartet")
-                code, sek_neu = self.aufgabe_ausfuehren(name, *self.aufruf(name, ende), frist=ende)
+                code, sek_neu = self.mit_sperre_warten(name, *self.aufruf(name, ende), ende)
                 sek += sek_neu
         elif name == "kursaufnahmen":
             code, sek = self.kursaufnahmen(ende)
@@ -370,7 +432,9 @@ class Dirigent:
             return 0.0
         self.log(f"  {name} fertig nach {sek / 60:.0f} min, Exit-Code {code}")
         self.bloecke.append((name, sek))
-        if code and not self.beendet:
+        if code == SPERRE_BELEGT:
+            self.vorfaelle.append(f"{name} ausgelassen, Sperre belegt ({datetime.now():%H:%M})")
+        elif code and not self.beendet:
             self.vorfaelle.append(f"{name} Exit-Code {code} ({datetime.now():%H:%M})")
         return sek
 
@@ -712,9 +776,9 @@ class Dirigent:
         if not ohne_lesesaal and not self.gestoppt() and datetime.now() < bis:
             self.lesesaal_tagesbetrieb(bis)
         block = timedelta(minutes=int(self.konf["zeit"].get("block_minuten", 90)))
-        ohne_fortschritt = 0
+        ohne_fortschritt, gesperrt, abbruch = 0, 0, ""
         while not self.gestoppt() and datetime.now() < bis:
-            gearbeitet, lange = False, False
+            gearbeitet, lange, runde_gesperrt = False, False, False
             for name in reihe:
                 if self.gestoppt() or datetime.now() >= bis:
                     break
@@ -728,14 +792,26 @@ class Dirigent:
                 gearbeitet = True
                 if self.fuehre(name, min(datetime.now() + block, bis)) > 120:
                     lange = True
+                runde_gesperrt = runde_gesperrt or self.block_gesperrt
             if not gearbeitet:
                 self.log("Alle Bestände erledigt.")
                 break
+            if runde_gesperrt and not lange:
+                # Die Sperre hat gearbeitet verhindert, das ist kein fehlender Fortschritt der Aufgaben
+                gesperrt += 1
+                if gesperrt >= 2:
+                    self.log(f"Sperre des Lesesaals zwei Blöcke lang belegt von {self.sperre_halter()}. Ende.")
+                    self.vorfaelle.append("Lauf beendet: Sperre des Lesesaals zwei Blöcke lang belegt")
+                    abbruch = "Sperre belegt"
+                    break
+                continue
+            gesperrt = 0
             ohne_fortschritt = 0 if lange else ohne_fortschritt + 1
             if ohne_fortschritt >= 2:
                 self.log("Zwei Runden ohne Fortschritt: Läuft etwas anderes auf den Grafikkarten? Ende.")
                 break
-        grund = "Stoppsignal" if self.gestoppt() else ("Uhrzeit erreicht" if datetime.now() >= bis else "fertig")
+        grund = "Stoppsignal" if self.gestoppt() else (
+            "Uhrzeit erreicht" if datetime.now() >= bis else (abbruch or "fertig"))
         self.log(f"===== Ende ({grund})")
         zaehlung = {name: self.zaehlen(name) for name in reihe}
         self.tagesbericht(beginn, grund, vorher, {name: z[0] for name, z in zaehlung.items()})

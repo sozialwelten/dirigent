@@ -45,6 +45,12 @@ dirigent.py profil               den Fortschritt jetzt in die Profilfelder schre
 
 Der Lauf geht weiter, wenn das Terminal geschlossen wird. Die Zeilen des Dirigenten stehen in `DATEN/dirigent.log`, die Ausgaben der Aufgaben je Tag und Aufgabe in `DATEN/logs/`.
 
+## Belegte Sperre
+
+Tagesbetrieb und Aufarbeitung des Lesesaals, Finanzpresse, Abschrift und Anreicherung teilen sich die Sperre `tagesbetrieb.lock` im Datenordner des Lesesaals, damit nicht zwei Programme gleichzeitig ein Modell auf die Grafikkarten laden. Bekommt eine Aufgabe die Sperre nicht, endet sie mit Exit-Code 5. Der Dirigent wertet das nicht als Fehler. Er schreibt ins Protokoll, welcher Prozess die Sperre hält, wartet `[zeit] sperre_warten_minuten` (Vorgabe 2) und versucht es erneut, bis zur Blockgrenze. Ein Block, der ganz an der Sperre gescheitert ist, zählt nicht als Runde ohne Fortschritt. Erst wenn die Sperre zwei Blöcke hintereinander durchgehend belegt war, endet der Lauf mit der Begründung „Sperre belegt“. Den Lesesaal-Tagesbetrieb am Anfang versucht der Dirigent höchstens einen Block lang, danach steht er als ausgelassen im Bericht.
+
+Anlass: Am 06.12.2026 hielt ein Versand der Finanzpresse von Hand die Sperre. Die Aufarbeitung endete zweimal mit Exit-Code 1, und der Dirigent beendete den Lauf nach zwei Runden ohne Fortschritt um 12:09 statt um 21:00 Uhr.
+
 ## Bericht am Ende eines Laufs
 
 Am Ende jedes Laufs schickt der Dirigent einen kurzen Bericht als Direktnachricht, über `nachricht.py` des Lesesaals und dessen Konto. Darin stehen die Blöcke mit ihrer Dauer, was je Aufgabe vorher und nachher offen war, Vorfälle wie beendete Schritte, Exit-Codes ungleich 0 oder eine fehlende Archivplatte, und der freie Platz auf Daten- und Archivplatte. So lässt sich ein Lauf verfolgen, ohne vor dem Rechner zu sitzen. Damit der Bericht in eine Nachricht passt, stehen die Vorfälle am Ende. Reicht der Platz nicht, folgt nach den ersten „und N weitere, siehe Protokoll“. Ein Schritt, den der Dirigent beendet hat, erscheint nur einmal, ohne seinen Exit-Code. Abschalten mit `[nachricht] aktiv = false`.
