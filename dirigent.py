@@ -14,6 +14,10 @@ Aufruf:
                         den Fortschritt jetzt in die Profilfelder von @lesesaal schreiben (--probe: nur zeigen)
 
 Ablauf eines Laufs:
+  0. Finanzpresse: Liegt eine neue Zeitungsausgabe im Eingang (etwa das Handelsblatt in ~/Downloads) oder
+     ist eine Ausgabe nicht fertig, kommt sie vor allem anderen dran (lesesaal/finanzpresse.py), damit die
+     Notiz für den Arbeitsweg bereitsteht. Dasselbe prüft der Dirigent vor jedem weiteren Block, so dass
+     eine tagsüber geladene Ausgabe nicht bis zum nächsten Lauf wartet. Abschalten mit [finanzpresse] aktiv = false.
   1. Neue Kursaufnahmen nach dem Kursplan benennen (Datum_Fach_Dozent) und mit noScribe transkribieren (ohne Fenster, Einstellungen aus
      [kursaufnahmen]). Das kommt zuerst, weil die Abschrift am Tag nach dem Kurs gebraucht wird.
   2. Lesesaal-Tagesbetrieb ohne Aufarbeitung: neue Folgen, Szene, Termine, Seite, Threads,
@@ -45,6 +49,9 @@ Exit-Code 1, der Rest des Blocks blieb ungenutzt.
 Am Ende jedes Laufs: Bericht als Direktnachricht ([nachricht]) und der Fortschritt als Balken
 in den Profilfeldern des Lesesaal-Kontos ([profil]), beides über Skripte des Lesesaals.
 
+Vor jeder Aufgabe entlädt der Dirigent alle Modelle aus Ollama, damit das Modell der nächsten Aufgabe ganz
+auf die Grafikkarten passt (siehe modelle_entladen). Abschalten mit [ollama] entladen = false.
+
 Der Dirigent fährt den Rechner nie herunter und startet nichts von selbst. Jede Aufgabe
 nutzt ihre eigene Sperre, Stoppdatei und Temperaturpause. Die Ausgaben der Aufgaben landen
 je Tag und Aufgabe unter DATEN/logs/, die Zeilen des Dirigenten in DATEN/dirigent.log.
@@ -63,6 +70,7 @@ import subprocess
 import sys
 import time
 import tomllib
+import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -269,11 +277,60 @@ class Dirigent:
     def klein(self, aufnahme):
         return self.video_ziel / f"{aufnahme.stem}.mkv"
 
+    def modelle_entladen(self):
+        """Vor jeder Aufgabe alle Modelle aus Ollama entladen. Bleibt das Modell der vorigen Aufgabe geladen,
+        während die nächste ein anderes lädt, teilt Ollama den Grafikspeicher auf und legt einen Teil auf den
+        Prozessor. Diese Aufteilung bleibt, bis das Modell entladen wird, und macht jede Anfrage drei- bis
+        fünfmal langsamer (am 05.12.2026: qwen3:32b zu 11 % auf dem Prozessor, 538 statt 110 Sekunden je
+        Abschnitt). Neu laden kostet dagegen nur Sekunden. Abschalten mit [ollama] entladen = false."""
+        einst = self.konf.get("ollama", {})
+        if not einst.get("entladen", True):
+            return
+        adresse = einst.get("adresse", "http://localhost:11434").rstrip("/")
+        try:
+            with urllib.request.urlopen(f"{adresse}/api/ps", timeout=30) as antwort:
+                modelle = json.load(antwort).get("models", [])
+            for m in modelle:
+                anfrage = urllib.request.Request(f"{adresse}/api/generate", method="POST",
+                                                 data=json.dumps({"model": m["name"], "keep_alive": 0}).encode(),
+                                                 headers={"Content-Type": "application/json"})
+                urllib.request.urlopen(anfrage, timeout=120).close()
+                anteil = round(100 * m.get("size_vram", 0) / max(m.get("size", 1), 1))
+                self.log(f"  Modell {m['name']} entladen" + (f" (lag nur zu {anteil} % auf den Grafikkarten)"
+                                                             if anteil < 100 else ""))
+        except (OSError, ValueError) as fehler:
+            self.log(f"  Ollama nicht erreichbar beim Entladen: {fehler}")
+
     # Aufgaben
+
+    def finanzpresse_offen(self):
+        """Wie viele Zeitungsausgaben offen sind, laut finanzpresse.py --stand; 0, wenn abgeschaltet."""
+        if not self.konf.get("finanzpresse", {}).get("aktiv", True):
+            return 0
+        text = self.ausgabe([self.python(self.lesesaal), "finanzpresse.py", "--stand"], self.lesesaal)
+        treffer = re.search(r"Finanzpresse: (\d+) offen", text)
+        return int(treffer.group(1)) if treffer else 0
+
+    def finanzpresse(self, bis):
+        """Neue oder unfertige Zeitungsausgaben auswerten. Exit-Code 3 (Stopp, Frist) und 5 (Sperre belegt)
+        sind keine Vorfälle: Der Stand bleibt, der nächste Aufruf macht weiter."""
+        if self.gestoppt() or datetime.now() >= bis or not self.finanzpresse_offen():
+            return
+        self.zustand(aufgabe="finanzpresse", seit=datetime.now().isoformat(timespec="seconds"), block_bis="")
+        self.log("Finanzpresse")
+        self.modelle_entladen()
+        code, sek = self.aufgabe_ausfuehren(
+            "finanzpresse", [self.python(self.lesesaal), "finanzpresse.py", "--bis", f"{bis:%H:%M}"],
+            self.lesesaal, frist=bis)
+        self.log(f"  Finanzpresse fertig nach {sek / 60:.0f} min, Exit-Code {code}")
+        self.bloecke.append(("finanzpresse", sek))
+        if code not in (0, 3, 5) and not self.beendet:
+            self.vorfaelle.append(f"finanzpresse Exit-Code {code} ({datetime.now():%H:%M})")
 
     def lesesaal_tagesbetrieb(self, bis):
         self.zustand(aufgabe="lesesaal", seit=datetime.now().isoformat(timespec="seconds"))
         self.log("Lesesaal-Tagesbetrieb")
+        self.modelle_entladen()
         code, sek = self.aufgabe_ausfuehren(
             "lesesaal", [self.python(self.lesesaal), "tagesbetrieb.py", "--ohne-archiv"], self.lesesaal, frist=bis)
         self.log(f"  Lesesaal fertig nach {sek / 60:.0f} min, Exit-Code {code}")
@@ -295,6 +352,7 @@ class Dirigent:
         self.zustand(aufgabe=name, seit=datetime.now().isoformat(timespec="seconds"),
                      block_bis=ende.isoformat(timespec="minutes"))
         self.log(f"{name} bis {ende:%H:%M}")
+        self.modelle_entladen()
         if name in NEUSTART_AUFGABEN:
             code, sek = self.aufgabe_ausfuehren(name, *self.aufruf(name, ende), frist=ende)
             rest = (ende - datetime.now()).total_seconds() / 60
@@ -649,6 +707,7 @@ class Dirigent:
         vorher = {name: self.offen(name) for name in reihe}
         self.einsortieren()
         self.benennen()
+        self.finanzpresse(bis)
         self.neue_transkripte(bis)
         if not ohne_lesesaal and not self.gestoppt() and datetime.now() < bis:
             self.lesesaal_tagesbetrieb(bis)
@@ -657,6 +716,9 @@ class Dirigent:
         while not self.gestoppt() and datetime.now() < bis:
             gearbeitet, lange = False, False
             for name in reihe:
+                if self.gestoppt() or datetime.now() >= bis:
+                    break
+                self.finanzpresse(bis)
                 if self.gestoppt() or datetime.now() >= bis:
                     break
                 offen = self.offen(name)
@@ -768,7 +830,7 @@ def befehl_stopp(dirigent, _args):
     aufgabe = z.get("aufgabe", "")
     if aufgabe in ("transkription", "kursaufnahmen"):
         print("Eine laufende Transkription oder Kopie lässt sich nicht unterbrechen, sie wird fertig.")
-    if aufgabe in ("lesesaal", "aufarbeitung"):
+    if aufgabe in ("lesesaal", "aufarbeitung", "finanzpresse"):
         (Path(dirigent.konf["lesesaal"]["daten"]) / "stopp").touch()
     elif aufgabe in ("abschrift", "anreicherung"):
         (Path(dirigent.konf["zettelkasten"]["daten"]) / "stopp").touch()

@@ -29,6 +29,13 @@ noscribe = "/home/apollon/opt/noScribe"
 noscribe_optionen = ["--language", "de", "--model", "precise", "--speaker-detection", "auto",
                      "--overlapping", "--timestamps", "--disfluencies", "--pause", "1sec+"]
 
+[ollama]
+adresse = "http://localhost:11434"
+entladen = true                        # vor jeder Aufgabe alle Modelle entladen, damit das nächste ganz auf die Grafikkarten passt
+
+[finanzpresse]
+aktiv = true                           # neue Zeitungsausgaben vor allem anderen auswerten, über lesesaal/finanzpresse.py
+
 [nachricht]
 aktiv = true                           # am Ende jedes Laufs ein kurzer Bericht als Direktnachricht, über lesesaal/nachricht.py
 
