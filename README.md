@@ -51,6 +51,12 @@ Tagesbetrieb und Aufarbeitung des Lesesaals, Finanzpresse, Abschrift und Anreich
 
 Anlass: Am 06.12.2026 hielt ein Versand der Finanzpresse von Hand die Sperre. Die Aufarbeitung endete zweimal mit Exit-Code 1, und der Dirigent beendete den Lauf nach zwei Runden ohne Fortschritt um 12:09 statt um 21:00 Uhr.
 
+## Restzeit am Ende eines Laufs
+
+Unter `[zeit.mindestens_minuten]` steht je Aufgabe, wie viele Minuten bis `[zeit] bis` mindestens bleiben müssen, damit sie noch beginnt. Für die Aufarbeitung sind es 40, weil `tagesbetrieb.py` neue Folgen nur bis 30 Minuten vor der Grenze beginnt (`archiv_reserve_minuten` im Lesesaal). Reicht die Zeit für keine offene Aufgabe mehr, endet der Lauf mit der Begründung „Restzeit zu kurz“. Aufgaben ohne Eintrag beginnen bis zur letzten Minute.
+
+Anlass: Am 08.12.2026 startete der Dirigent um 16:34 Uhr bei Ende 17:00 die Aufarbeitung zweimal. Sie endete jedes Mal sofort ohne Arbeit, und der Lauf endete mit der irreführenden Meldung „Zwei Runden ohne Fortschritt: Läuft etwas anderes auf den Grafikkarten?“.
+
 ## Bericht am Ende eines Laufs
 
 Am Ende jedes Laufs schickt der Dirigent einen kurzen Bericht als Direktnachricht, über `nachricht.py` des Lesesaals und dessen Konto. Darin stehen die Blöcke mit ihrer Dauer, was je Aufgabe vorher und nachher offen war, Vorfälle wie beendete Schritte, Exit-Codes ungleich 0 oder eine fehlende Archivplatte, und der freie Platz auf Daten- und Archivplatte. So lässt sich ein Lauf verfolgen, ohne vor dem Rechner zu sitzen. Damit der Bericht in eine Nachricht passt, stehen die Vorfälle am Ende. Reicht der Platz nicht, folgt nach den ersten „und N weitere, siehe Protokoll“. Ein Schritt, den der Dirigent beendet hat, erscheint nur einmal, ohne seinen Exit-Code. Abschalten mit `[nachricht] aktiv = false`.

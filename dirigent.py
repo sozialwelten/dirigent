@@ -54,6 +54,12 @@ zwei Blöcke hintereinander durchgehend belegt war, endet der Lauf mit dieser Be
 06.12.2026 hielt ein Versand der Finanzpresse von Hand die Sperre, die Aufarbeitung endete zweimal mit
 Exit-Code 1, und der Dirigent beendete den Lauf um 12:09 statt um 21:00 Uhr.
 
+Restzeit: [zeit.mindestens_minuten] nennt je Aufgabe, wie viele Minuten bis [zeit] bis mindestens bleiben
+müssen, damit sie noch beginnt. Reicht die Zeit für keine offene Aufgabe mehr, endet der Lauf mit
+„Restzeit zu kurz“. Anlass: Am 08.12.2026 startete der Dirigent um 16:34 Uhr bei Ende 17:00 die
+Aufarbeitung zweimal. Sie endete sofort, weil tagesbetrieb.py neue Folgen nur bis 30 Minuten vor der
+Grenze beginnt, und der Lauf endete mit der falschen Meldung „Zwei Runden ohne Fortschritt“.
+
 Am Ende jedes Laufs: Bericht als Direktnachricht ([nachricht]) und der Fortschritt als Balken
 in den Profilfeldern des Lesesaal-Kontos ([profil]), beides über Skripte des Lesesaals.
 
@@ -777,8 +783,9 @@ class Dirigent:
             self.lesesaal_tagesbetrieb(bis)
         block = timedelta(minutes=int(self.konf["zeit"].get("block_minuten", 90)))
         ohne_fortschritt, gesperrt, abbruch = 0, 0, ""
+        mindestens = self.konf["zeit"].get("mindestens_minuten", {})
         while not self.gestoppt() and datetime.now() < bis:
-            gearbeitet, lange, runde_gesperrt = False, False, False
+            gearbeitet, lange, runde_gesperrt, zu_knapp = False, False, False, False
             for name in reihe:
                 if self.gestoppt() or datetime.now() >= bis:
                     break
@@ -789,12 +796,22 @@ class Dirigent:
                 if offen == 0:
                     self.log(f"{name}: nichts offen")
                     continue
+                rest = (bis - datetime.now()).total_seconds() / 60
+                if rest < float(mindestens.get(name, 0)):
+                    self.log(f"{name}: {offen} offen, aber bis {bis:%H:%M} nur noch {rest:.0f} min, "
+                             f"zu knapp (mindestens {mindestens[name]} min)")
+                    zu_knapp = True
+                    continue
                 gearbeitet = True
                 if self.fuehre(name, min(datetime.now() + block, bis)) > 120:
                     lange = True
                 runde_gesperrt = runde_gesperrt or self.block_gesperrt
             if not gearbeitet:
-                self.log("Alle Bestände erledigt.")
+                if zu_knapp:
+                    self.log(f"Restzeit bis {bis:%H:%M} zu kurz für einen weiteren Block. Ende.")
+                    abbruch = "Restzeit zu kurz"
+                else:
+                    self.log("Alle Bestände erledigt.")
                 break
             if runde_gesperrt and not lange:
                 # Die Sperre hat gearbeitet verhindert, das ist kein fehlender Fortschritt der Aufgaben
