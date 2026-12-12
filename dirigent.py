@@ -18,6 +18,9 @@ Ablauf eines Laufs:
      ist eine Ausgabe nicht fertig, kommt sie vor allem anderen dran (lesesaal/finanzpresse.py), damit die
      Notiz für den Arbeitsweg bereitsteht. Dasselbe prüft der Dirigent vor jedem weiteren Block, so dass
      eine tagsüber geladene Ausgabe nicht bis zum nächsten Lauf wartet. Abschalten mit [finanzpresse] aktiv = false.
+  0b. Zettelkasten: neue Beiträge der Zettelkasten-Konten holen (holen.py) und alle Quellen neu einlesen
+     (einlesen.py), damit Abschrift und Anreicherung sie im selben Lauf bearbeiten. Abschalten mit
+     [zettelkasten] holen = false.
   1. Neue Kursaufnahmen nach dem Kursplan benennen (Datum_Fach_Dozent) und mit noScribe transkribieren (ohne Fenster, Einstellungen aus
      [kursaufnahmen]). Das kommt zuerst, weil die Abschrift am Tag nach dem Kurs gebraucht wird.
   2. Lesesaal-Tagesbetrieb ohne Aufarbeitung: neue Folgen, Szene, Termine, Seite, Threads,
@@ -60,7 +63,9 @@ müssen, damit sie noch beginnt. Reicht die Zeit für keine offene Aufgabe mehr,
 Aufarbeitung zweimal. Sie endete sofort, weil tagesbetrieb.py neue Folgen nur bis 30 Minuten vor der
 Grenze beginnt, und der Lauf endete mit der falschen Meldung „Zwei Runden ohne Fortschritt“.
 
-Am Ende jedes Laufs: Bericht als Direktnachricht ([nachricht]) und der Fortschritt als Balken
+Am Ende jedes Laufs: fertige Einheiten der Zettelkasten-Konten in den Zettelkasten-Vault schreiben
+(schreiben.py --nur-zettelkasten, abschalten mit [zettelkasten] schreiben = false). Einheiten aus Twitter,
+Karten und anderen Mastodon-Konten schreibt der Dirigent nie, das bleibt Handarbeit. Danach Bericht als Direktnachricht ([nachricht]) und der Fortschritt als Balken
 in den Profilfeldern des Lesesaal-Kontos ([profil]), beides über Skripte des Lesesaals.
 
 Vor jeder Aufgabe entlädt der Dirigent alle Modelle aus Ollama, damit das Modell der nächsten Aufgabe ganz
@@ -140,6 +145,7 @@ class Dirigent:
         self.bloecke = []      # (Aufgabe, Sekunden)
         self.vorfaelle = []    # beendete Schritte, Exit-Codes ungleich 0, Warnungen
         self.beendet = False   # wurde der letzte Schritt vom Dirigenten beendet?
+        self.zettel = {}       # geholt und geschrieben, für den Bericht
 
     # Hilfen
 
@@ -638,6 +644,77 @@ class Dirigent:
 
     # Lauf
 
+    def kurz_ausfuehren(self, name, befehl, ordner, minuten):
+        """Kurzer Aufruf mit Zeitgrenze; Ausgabe ins Tageslog der Aufgabe. Gibt (Exit-Code oder None, Text) zurück."""
+        log = self.daten / "logs" / f"{datetime.now():%Y-%m-%d}_{name}.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            erg = subprocess.run(befehl, cwd=ordner, capture_output=True, text=True, timeout=minuten * 60,
+                                 stdin=subprocess.DEVNULL, env=dict(os.environ, PYTHONUNBUFFERED="1"))
+            code, text = erg.returncode, erg.stdout + erg.stderr
+        except subprocess.TimeoutExpired as fehler:
+            code, text = "abgebrochen", f"{fehler.stdout or ''}\nnach {minuten} min abgebrochen"
+        except OSError as fehler:
+            code, text = None, f"nicht gestartet: {fehler}"
+        if isinstance(text, bytes):
+            text = text.decode(errors="replace")
+        with open(log, "a", encoding="utf-8") as datei:
+            datei.write(f"\n===== {datetime.now():%d.%m.%Y %H:%M} {' '.join(befehl)}\n{text}\n")
+        return code, text
+
+    @staticmethod
+    def letzte_zeile(text):
+        zeilen = [z.strip() for z in str(text).strip().splitlines() if z.strip()]
+        return zeilen[-1][:120] if zeilen else ""
+
+    def zettel_holen(self):
+        """Zu Beginn eines Laufs: neue Beiträge der Zettelkasten-Konten holen und alle Quellen neu einlesen.
+
+        Scheitert das Holen, etwa weil das Konto des Lesezugangs einem anderen nicht mehr folgt, wird trotzdem
+        eingelesen, damit ein von Hand abgelegter Export ankommt. Fehler stehen als Vorfall im Bericht und
+        halten den Lauf nicht auf. Abschalten mit [zettelkasten] holen = false."""
+        if not self.konf["zettelkasten"].get("holen", False) or self.gestoppt():
+            return
+        self.zustand(aufgabe="zettel holen", seit=datetime.now().isoformat(timespec="seconds"), block_bis="")
+        py = self.python(self.zettelkasten)
+        code, text = self.kurz_ausfuehren("zettelkasten", [py, "holen.py"], self.zettelkasten, 15)
+        neu = re.search(r"Neue Beiträge zusammen: (\d+)", text)
+        if code == 0 and neu:
+            self.zettel["geholt"] = int(neu.group(1))
+            self.log(f"Zettel holen: {neu.group(1)} neue Beiträge")
+        else:
+            grund = self.letzte_zeile(text)
+            self.log(f"Zettel holen: Exit-Code {code}, {grund}")
+            self.vorfaelle.append(f"Zettel holen Exit-Code {code}: {grund[:80].rstrip()}")
+        beginn = time.monotonic()
+        code, text = self.kurz_ausfuehren("zettelkasten", [py, "einlesen.py"], self.zettelkasten, 30)
+        if code == 0:
+            self.log(f"Zettel einlesen: {self.letzte_zeile(re.sub(r'(?m)^Nach Bereich.*$', '', text))}, "
+                     f"{time.monotonic() - beginn:.0f} s")
+        else:
+            grund = self.letzte_zeile(text)
+            self.log(f"Zettel einlesen: Exit-Code {code}, {grund}")
+            self.vorfaelle.append(f"Zettel einlesen Exit-Code {code}: {grund[:80].rstrip()}")
+
+    def zettel_schreiben(self):
+        """Am Ende eines Laufs: fertige Einheiten der Zettelkasten-Konten in den Vault schreiben.
+
+        schreiben.py legt nur neue Notizen an und rührt vorhandene nicht an. Mit --nur-zettelkasten bleiben
+        Twitter, Karten und andere Mastodon-Konten außen vor. Abschalten mit [zettelkasten] schreiben = false."""
+        if not self.konf["zettelkasten"].get("schreiben", False):
+            return
+        self.zustand(aufgabe="zettel schreiben", seit=datetime.now().isoformat(timespec="seconds"), block_bis="")
+        code, text = self.kurz_ausfuehren("zettelkasten", [self.python(self.zettelkasten), "schreiben.py",
+                                                            "--nur-zettelkasten"], self.zettelkasten, 30)
+        geschrieben = re.search(r"(\d+) Notizen nach", text)
+        if code == 0:
+            self.zettel["geschrieben"] = int(geschrieben.group(1)) if geschrieben else 0
+            self.log(f"Zettel schreiben: {self.zettel['geschrieben']} neue Notizen im Vault")
+        else:
+            grund = self.letzte_zeile(text)
+            self.log(f"Zettel schreiben: Exit-Code {code}, {grund}")
+            self.vorfaelle.append(f"Zettel schreiben Exit-Code {code}: {grund[:80].rstrip()}")
+
     def bestandsbericht(self):
         """Zu Beginn eines Laufs den Befehl aus [bericht] befehl ausführen, etwa ablage_bericht (Repo werkzeuge).
 
@@ -686,6 +763,9 @@ class Dirigent:
             zeilen.append("Blöcke: " + ", ".join(
                 f"{name} {summe / 60:.0f} min in {anzahl} Blöcken" if anzahl > 1 else f"{name} {summe / 60:.0f} min"
                 for name, (anzahl, summe) in je.items()))
+        if self.zettel:
+            zeilen.append("Zettel: " + ", ".join(f"{self.zettel[k]} {k}" for k in ("geholt", "geschrieben")
+                                                 if k in self.zettel))
         zeilen.append("Offen:")
         for name in vorher:
             a, b = vorher[name], nachher.get(name)
@@ -773,6 +853,7 @@ class Dirigent:
             self.log(f"  Achtung: Archivplatte {self.archiv_platte} nicht eingehängt, Kursaufnahmen werden ausgelassen")
             self.vorfaelle.append("Archivplatte beim Start nicht eingehängt")
         self.bestandsbericht()
+        self.zettel_holen()
         reihe = self.konf["aufgaben"]["reihe"]
         vorher = {name: self.offen(name) for name in reihe}
         self.einsortieren()
@@ -829,6 +910,7 @@ class Dirigent:
                 break
         grund = "Stoppsignal" if self.gestoppt() else (
             "Uhrzeit erreicht" if datetime.now() >= bis else (abbruch or "fertig"))
+        self.zettel_schreiben()
         self.log(f"===== Ende ({grund})")
         zaehlung = {name: self.zaehlen(name) for name in reihe}
         self.tagesbericht(beginn, grund, vorher, {name: z[0] for name, z in zaehlung.items()})

@@ -14,9 +14,10 @@ Der Code ist mit Hilfe eines KI-Assistenten entstanden und wird von Hand geteste
 
 ## Ablauf
 
-1. Neue Kursaufnahmen mit [noScribe](https://github.com/kaixxx/noScribe) transkribieren, ohne Fenster und mit denselben Einstellungen wie von Hand. Das kommt zuerst, damit die Abschrift am Tag nach dem Kurs vorliegt.
-2. Lesesaal-Tagesbetrieb ohne Aufarbeitung: neue Folgen, Szene, Termine, Seite, Threads, Direktnachricht.
-3. Danach die Bestände im Wechsel, je höchstens `[zeit] block_minuten`:
+1. Neue Beiträge der Zettelkasten-Konten holen (`zettelkasten/holen.py`) und alle Quellen neu einlesen (`zettelkasten/einlesen.py`), damit Abschrift und Anreicherung sie im selben Lauf bearbeiten. Scheitert das Holen, wird trotzdem eingelesen. Fehler stehen als Vorfall im Bericht und halten den Lauf nicht auf. Abschalten mit `[zettelkasten] holen = false`.
+2. Neue Kursaufnahmen mit [noScribe](https://github.com/kaixxx/noScribe) transkribieren, ohne Fenster und mit denselben Einstellungen wie von Hand. Das kommt zuerst, damit die Abschrift am Tag nach dem Kurs vorliegt.
+3. Lesesaal-Tagesbetrieb ohne Aufarbeitung: neue Folgen, Szene, Termine, Seite, Threads, Direktnachricht.
+4. Danach die Bestände im Wechsel, je höchstens `[zeit] block_minuten`:
 
 | Aufgabe | Was | Aufruf |
 |---|---|---|
@@ -26,6 +27,8 @@ Der Code ist mit Hilfe eines KI-Assistenten entstanden und wird von Hand geteste
 | kursaufnahmen | je Aufnahme: transkribieren, falls noch nötig; verkleinern (HEVC über die Grafikkarte, 15 Bilder je Sekunde); Original auf die Archivplatte | noScribe, `ffmpeg` mit `hevc_nvenc` |
 
 Aufnahme und Transkript liegen zusammen in einem Ordner. Steht das Aufnahmedatum im Kursplan (`kursplan.csv` mit Datum, Fach, Dozent und Namensteil), benennt der Dirigent Aufnahme und Transkript vor dem Transkribieren um, etwa von `2026-11-17_18-07.mkv` in `2026-11-17_Finanzmanagement_Hey.mkv`. Eine zweite Aufnahme desselben Abends bekommt `_2`. `dirigent.py umbenennen` zeigt, wie schon archivierte Aufnahmen heißen würden, mit `--ausfuehren` benennt es sie im Archiv und in `video/` gemeinsam um. Das Original einer Kursaufnahme wird auf der Datenplatte erst gelöscht, wenn die Kopie auf der Archivplatte dieselbe SHA-256-Prüfsumme hat. Die Prüfsumme liegt als `.sha256` daneben, ebenso eine Kopie des Transkripts. Danach rückt die verkleinerte Fassung unter dem Namen des Originals an dessen Stelle, neben das Transkript. Ist die Archivplatte nicht eingehängt oder zu voll, bleibt das Original liegen. Halbfertige Ergebnisse tragen `.teil` im Namen und erhalten ihren endgültigen Namen erst, wenn sie vollständig sind.
+
+Am Ende jedes Laufs schreibt der Dirigent die fertigen Einheiten der Zettelkasten-Konten in den Zettelkasten-Vault (`zettelkasten/schreiben.py --nur-zettelkasten`). Das Programm legt nur neue Notizen an und rührt vorhandene nicht an. Einheiten aus Twitter, Karten und anderen Mastodon-Konten schreibt der Dirigent nie, das bleibt Handarbeit. Abschalten mit `[zettelkasten] schreiben = false`. Wie viele Beiträge geholt und Notizen geschrieben wurden, steht im Bericht.
 
 Eine Aufgabe ohne offene Arbeit wird übersprungen. Sind alle leer, endet der Lauf. Kommt zwei Runden lang keine Aufgabe voran, etwa weil etwas anderes die Grafikkarten belegt, endet er ebenfalls.
 

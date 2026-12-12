@@ -20,6 +20,8 @@ daten = "/mnt/daten/lesesaal"
 [zettelkasten]
 ordner = "/home/apollon/Arbeitsmappe_Lokal/Code/zettelkasten"
 daten = "/mnt/daten/zettelkasten"
+holen = true                           # zu Beginn jedes Laufs neue Beiträge holen (holen.py) und einlesen (einlesen.py)
+schreiben = true                       # am Ende jedes Laufs fertige Zettel der Zettelkasten-Konten in den Vault (schreiben.py --nur-zettelkasten)
 
 [kursaufnahmen]
 quelle = "/mnt/daten/bilanzbuchhalter/video"           # OBS legt die Aufnahmen hier ab, noScribe das Transkript daneben
