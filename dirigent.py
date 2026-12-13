@@ -32,6 +32,8 @@ Ablauf eines Laufs:
        abschrift      Zettelkasten: Bilder abschreiben (abschreiben.py)
        anreicherung   Zettelkasten: Titel, Bereich, Hashtags, Lesefassung (anreichern.py)
        aufarbeitung   Lesesaal: ältere Folgen ins Archiv (tagesbetrieb.py --nur-archiv)
+       sichtung       Lesesaal: Vorträge von media.ccc.de gegen das Interessenprofil bewerten,
+                      Funde in die Fundliste im Vault (vortraege.py sichten)
        kursaufnahmen  je Aufnahme: transkribieren, falls noch nötig; verkleinern (ffmpeg, HEVC
                       über die Grafikkarte); Original mit Prüfsumme auf die Archivplatte kopieren
                       und erst nach bestandener Prüfung auf der Datenplatte löschen. Danach liegt
@@ -113,7 +115,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 PROJEKT = Path(__file__).resolve().parent
-NEUSTART_AUFGABEN = ("abschrift", "anreicherung", "aufarbeitung")
+NEUSTART_AUFGABEN = ("abschrift", "anreicherung", "aufarbeitung", "sichtung")
 SPERRE_BELEGT = 5      # Exit-Code der Aufgaben, wenn die Sperre des Lesesaals belegt ist
 BERICHT_ZEICHEN = 470  # nachricht.py setzt „@konto “ davor und schneidet nach 490 Zeichen ab
 ENDLOS = datetime(9999, 1, 1)  # Ende im Dauerbetrieb; weit genug, dass auch ENDLOS + nachlauf gültig bleibt
@@ -345,6 +347,9 @@ class Dirigent:
         elif name == "aufarbeitung":
             text = self.ausgabe([self.python(self.lesesaal), "tagesbetrieb.py", "--stand"], self.lesesaal)
             treffer = re.search(r"Aufarbeitung \(A\): \d+ erledigt, (\d+) offen", text)
+        elif name == "sichtung":
+            text = self.ausgabe([self.python(self.lesesaal), "vortraege.py", "--stand"], self.lesesaal)
+            treffer = re.search(r"(\d+) offen", text)
         elif name == "kursaufnahmen":
             # Ohne Archivplatte fehlen die Prüfsummen, und verkleinerte Fassungen sähen wie Originale aus.
             if not os.path.ismount(self.archiv_platte):
@@ -357,8 +362,8 @@ class Dirigent:
             fertig = re.search(r"Aufarbeitung \(A\): (\d+) erledigt", text)
             return offen, (int(fertig.group(1)) if fertig else None), \
                 (int(fertig.group(1)) + offen if fertig and offen is not None else None)
-        fertig = re.search(r"(\d+) (?:abgeschrieben|angereichert)", text)
-        gesamt = re.search(r"(\d+) (?:Bilder|Einheiten)\b", text)
+        fertig = re.search(r"(\d+) (?:abgeschrieben|angereichert|bewertet)", text)
+        gesamt = re.search(r"(\d+) (?:Bilder|Einheiten|Vorträge)\b", text)
         return offen, (int(fertig.group(1)) if fertig else None), (int(gesamt.group(1)) if gesamt else None)
 
     def archiviert(self, aufnahme):
@@ -473,6 +478,8 @@ class Dirigent:
             return [self.python(self.zettelkasten), "abschreiben.py", "--minuten", str(minuten)], self.zettelkasten
         if name == "anreicherung":
             return [self.python(self.zettelkasten), "anreichern.py", "--minuten", str(minuten)], self.zettelkasten
+        if name == "sichtung":
+            return [self.python(self.lesesaal), "vortraege.py", "sichten", "--minuten", str(minuten)], self.lesesaal
         return ([self.python(self.lesesaal), "tagesbetrieb.py", "--nur-archiv", "--archiv-bis",
                  f"{ende:%Y-%m-%dT%H:%M}"], self.lesesaal)
 
@@ -922,6 +929,7 @@ class Dirigent:
         nicht hinter einer langen Transkription wartet (noScribe braucht etwa 16 min je Stunde Aufnahme)."""
         self.einsortieren()
         self.benennen()
+        self.vortraege_pflegen()
         self.finanzpresse(self.grenze(ende))
         mit_lesesaal = lesesaal and not self.gestoppt() and datetime.now() < ende
         if mit_lesesaal and lesesaal_zuerst:
@@ -929,6 +937,16 @@ class Dirigent:
         self.neue_transkripte(self.grenze(ende))
         if mit_lesesaal and not lesesaal_zuerst and not self.gestoppt() and datetime.now() < ende:
             self.lesesaal_tagesbetrieb(ende)
+
+    def vortraege_pflegen(self):
+        """Verzeichnis von media.ccc.de auffrischen und Michaels Auswahl aus der Fundliste übernehmen.
+        Braucht keine Grafikkarte; ein Fehler hält den Lauf nicht auf."""
+        if "sichtung" not in self.konf["aufgaben"]["reihe"] or not (self.lesesaal / "vortraege.py").exists():
+            return
+        text = self.ausgabe([self.python(self.lesesaal), "vortraege.py", "pflegen"], self.lesesaal)
+        zeilen = [z for z in text.splitlines() if "Fundliste:" in z or "nicht abrufbar" in z or "neue Vorträge" in z]
+        for z in zeilen:
+            self.log(f"  Vorträge: {z[9:].strip() if z[:2].isdigit() else z.strip()}")
 
     def runde(self, reihe, ende, block, mindestens):
         """Einmal durch die Reihe. Gibt (gearbeitet, lange, gesperrt, zu_knapp) zurück."""
@@ -1190,7 +1208,7 @@ def befehl_stopp(dirigent, args):
     aufgabe = z.get("aufgabe", "")
     if aufgabe in ("transkription", "kursaufnahmen"):
         print("Eine laufende Transkription oder Kopie lässt sich nicht unterbrechen, sie wird fertig.")
-    if aufgabe in ("lesesaal", "aufarbeitung", "finanzpresse"):
+    if aufgabe in ("lesesaal", "aufarbeitung", "finanzpresse", "sichtung"):
         (Path(dirigent.konf["lesesaal"]["daten"]) / "stopp").touch()
     elif aufgabe in ("abschrift", "anreicherung"):
         (Path(dirigent.konf["zettelkasten"]["daten"]) / "stopp").touch()

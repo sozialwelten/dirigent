@@ -60,7 +60,7 @@ gesamt = {}
 
 [aufgaben]
 # Reihenfolge im Wechsel; eine Aufgabe ohne offene Arbeit wird übersprungen
-reihe = ["abschrift", "anreicherung", "aufarbeitung", "kursaufnahmen"]
+reihe = ["abschrift", "anreicherung", "aufarbeitung", "sichtung", "kursaufnahmen"]
 
 # Einstellungen, die nicht ins Repo gehören, stehen in config.lokal.toml (in .gitignore).
 # Deren Abschnitte ergänzen diese Datei, gleiche Schlüssel überschreiben sie. Beispiel:

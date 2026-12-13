@@ -23,18 +23,21 @@ Der Code ist mit Hilfe eines KI-Assistenten entstanden und wird von Hand geteste
 |---|---|---|
 | abschrift | Bilder aus den Mastodon-Archiven abschreiben | `zettelkasten/abschreiben.py --minuten N` |
 | anreicherung | Titel, Bereich, Hashtags und Lesefassung je Einheit | `zettelkasten/anreichern.py --minuten N` |
-| aufarbeitung | ältere Folgen ins Archiv des Lesesaals | `lesesaal/tagesbetrieb.py --nur-archiv --archiv-bis HH:MM` |
+| aufarbeitung | ältere Folgen ins Archiv des Lesesaals | `lesesaal/tagesbetrieb.py --nur-archiv --archiv-bis DATUMTHH:MM` |
+| sichtung | Vorträge von media.ccc.de gegen das Interessenprofil bewerten, Funde in die Fundliste im Vault | `lesesaal/vortraege.py sichten --minuten N` |
 | kursaufnahmen | je Aufnahme: transkribieren, falls noch nötig; verkleinern (HEVC über die Grafikkarte, 15 Bilder je Sekunde); Original auf die Archivplatte | noScribe, `ffmpeg` mit `hevc_nvenc` |
 
 Aufnahme und Transkript liegen zusammen in einem Ordner. Steht das Aufnahmedatum im Kursplan (`kursplan.csv` mit Datum, Fach, Dozent und Namensteil), benennt der Dirigent Aufnahme und Transkript vor dem Transkribieren um, etwa von `2026-11-17_18-07.mkv` in `2026-11-17_Finanzmanagement_Hey.mkv`. Eine zweite Aufnahme desselben Abends bekommt `_2`. `dirigent.py umbenennen` zeigt, wie schon archivierte Aufnahmen heißen würden, mit `--ausfuehren` benennt es sie im Archiv und in `video/` gemeinsam um. Das Original einer Kursaufnahme wird auf der Datenplatte erst gelöscht, wenn die Kopie auf der Archivplatte dieselbe SHA-256-Prüfsumme hat. Die Prüfsumme liegt als `.sha256` daneben, ebenso eine Kopie des Transkripts. Danach rückt die verkleinerte Fassung unter dem Namen des Originals an dessen Stelle, neben das Transkript. Ist die Archivplatte nicht eingehängt oder zu voll, bleibt das Original liegen. Halbfertige Ergebnisse tragen `.teil` im Namen und erhalten ihren endgültigen Namen erst, wenn sie vollständig sind.
 
 Am Ende jedes Laufs und im Dauerbetrieb zum Termin `bericht` schreibt der Dirigent die fertigen Einheiten der Zettelkasten-Konten in den Zettelkasten-Vault (`zettelkasten/schreiben.py --nur-zettelkasten`). Das Programm legt nur neue Notizen an und rührt vorhandene nicht an. Einheiten aus Twitter, Karten und anderen Mastodon-Konten schreibt der Dirigent nie, das bleibt Handarbeit. Abschalten mit `[zettelkasten] schreiben = false`. Wie viele Beiträge geholt und Notizen geschrieben wurden, steht im Bericht.
 
+Vor der Finanzpresse frischt `lesesaal/vortraege.py pflegen` das Verzeichnis von media.ccc.de auf, wenn es älter als einen Tag ist, und übernimmt die Auswahl aus der Fundliste im Vault. Das braucht keine Grafikkarte und läuft nur, wenn `sichtung` in `[aufgaben] reihe` steht. Wie die Fundliste funktioniert, steht in der README des Lesesaals.
+
 Eine Aufgabe ohne offene Arbeit wird übersprungen. Sind alle leer, endet ein Lauf mit `--bis`. Kommt zwei Runden lang keine Aufgabe voran, etwa weil etwas anderes die Grafikkarten belegt, endet er ebenfalls. Im Dauerbetrieb führt beides in den Leerlauf, siehe unten.
 
 ## Dauerbetrieb
 
-`dirigent start` ohne `--bis` läuft, bis `dirigent stopp` kommt. Ist nichts offen, kommt zwei Runden lang keine Aufgabe voran oder ist die Sperre des Lesesaals zwei Blöcke lang belegt, wartet der Dirigent `[dauerbetrieb] leerlauf_minuten` (Vorgabe 120) und schaut dann nach neuer Arbeit: Zettel holen und einlesen, Kursaufnahmen einsortieren und benennen, Finanzpresse, neue Transkripte. Die beiden letzten Fälle stehen als Vorfall im Bericht. Während des Leerlaufs wirkt ein Stoppsignal nach wenigen Sekunden.
+`dirigent start` ohne `--bis` läuft, bis `dirigent stopp` kommt. Ist nichts offen, kommt zwei Runden lang keine Aufgabe voran oder ist die Sperre des Lesesaals zwei Blöcke lang belegt, wartet der Dirigent `[dauerbetrieb] leerlauf_minuten` (Vorgabe 120) und schaut dann nach neuer Arbeit: Zettel holen und einlesen, Kursaufnahmen einsortieren und benennen, Vorträge pflegen, Finanzpresse, neue Transkripte. Die beiden letzten Fälle stehen als Vorfall im Bericht. Während des Leerlaufs wirkt ein Stoppsignal nach wenigen Sekunden.
 
 Dazu kommen zwei feste Termine am Tag:
 
@@ -69,7 +72,7 @@ Der Lauf geht weiter, wenn das Terminal geschlossen wird. Ausführlich: `man dir
 
 ## Belegte Sperre
 
-Tagesbetrieb und Aufarbeitung des Lesesaals, Finanzpresse, Abschrift und Anreicherung teilen sich die Sperre `tagesbetrieb.lock` im Datenordner des Lesesaals, damit nicht zwei Programme gleichzeitig ein Modell auf die Grafikkarten laden. Bekommt eine Aufgabe die Sperre nicht, endet sie mit Exit-Code 5. Der Dirigent wertet das nicht als Fehler. Er schreibt ins Protokoll, welcher Prozess die Sperre hält, wartet `[zeit] sperre_warten_minuten` (Vorgabe 2) und versucht es erneut, bis zur Blockgrenze. Ein Block, der ganz an der Sperre gescheitert ist, zählt nicht als Runde ohne Fortschritt. Erst wenn die Sperre zwei Blöcke hintereinander durchgehend belegt war, endet der Lauf mit der Begründung „Sperre belegt“. Den Lesesaal-Tagesbetrieb am Anfang versucht der Dirigent höchstens einen Block lang, danach steht er als ausgelassen im Bericht.
+Tagesbetrieb und Aufarbeitung des Lesesaals, Finanzpresse, Sichtung der Vorträge, Abschrift und Anreicherung teilen sich die Sperre `tagesbetrieb.lock` im Datenordner des Lesesaals, damit nicht zwei Programme gleichzeitig ein Modell auf die Grafikkarten laden. Bekommt eine Aufgabe die Sperre nicht, endet sie mit Exit-Code 5. Der Dirigent wertet das nicht als Fehler. Er schreibt ins Protokoll, welcher Prozess die Sperre hält, wartet `[zeit] sperre_warten_minuten` (Vorgabe 2) und versucht es erneut, bis zur Blockgrenze. Ein Block, der ganz an der Sperre gescheitert ist, zählt nicht als Runde ohne Fortschritt. Erst wenn die Sperre zwei Blöcke hintereinander durchgehend belegt war, endet der Lauf mit der Begründung „Sperre belegt“. Den Lesesaal-Tagesbetrieb am Anfang versucht der Dirigent höchstens einen Block lang, danach steht er als ausgelassen im Bericht.
 
 Anlass: Am 06.12.2026 hielt ein Versand der Finanzpresse von Hand die Sperre. Die Aufarbeitung endete zweimal mit Exit-Code 1, und der Dirigent beendete den Lauf nach zwei Runden ohne Fortschritt um 12:09 statt um 21:00 Uhr.
 
