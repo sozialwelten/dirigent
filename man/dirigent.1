@@ -1,0 +1,167 @@
+.TH DIRIGENT 1 "Dezember 2026" "dirigent" "Benutzerbefehle"
+.SH NAME
+dirigent \- lange Arbeiten für die Grafikkarten nacheinander laufen lassen
+.SH \(:UBERSICHT
+.B dirigent start
+.RB [ \-\-bis
+.IR HH:MM ]
+.RB [ \-\-ohne\-lesesaal ]
+.br
+.B dirigent stopp
+.RB [ \-\-herunterfahren ]
+.br
+.B dirigent
+.RB [ stand ]
+.br
+.B dirigent log
+.br
+.B dirigent umbenennen
+.RB [ \-\-ausfuehren ]
+.br
+.B dirigent profil
+.RB [ \-\-probe ]
+.SH BESCHREIBUNG
+.B dirigent
+lässt auf medienlabor die langen Arbeiten nacheinander laufen, die sich die Grafikkarten teilen:
+Finanzpresse, Kursaufnahmen (noScribe, ffmpeg), den Tagesbetrieb des Lesesaals und im Wechsel die
+Bestände Abschrift, Anreicherung, Aufarbeitung und Kursaufnahmen, je höchstens
+.I [zeit] block_minuten
+lang. Nie laufen zwei Aufgaben gleichzeitig. Der Aufruf
+.B dirigent
+ist ein Alias für
+.BR dirigent.py .
+.SH BEFEHLE
+.TP
+.B start
+Im Hintergrund starten. Zuerst Bestandsbericht, Zettel holen, Kursaufnahmen benennen,
+Finanzpresse, neue Transkripte und Lesesaal-Tagesbetrieb, danach die Bestände im Wechsel.
+Ohne
+.B \-\-bis
+im Dauerbetrieb bis zum Stoppsignal.
+.TP
+.BI "start \-\-bis " HH:MM
+Ab dieser Uhrzeit nichts Neues mehr beginnen. Ist die Uhrzeit heute schon vorbei, gilt sie für
+morgen. Sind alle Bestände leer, endet der Lauf vorher.
+.TP
+.B start \-\-ohne\-lesesaal
+Den Lesesaal-Tagesbetrieb beim Start auslassen. Zum Tagesbeginn im Dauerbetrieb läuft er trotzdem.
+.TP
+.B stopp
+Stoppsignal setzen. Der laufende Schritt wird fertig, danach beginnt nichts Neues. Es folgen
+Zettel schreiben, Bericht und Profil, dann endet der Dirigent. Eine Transkription oder Kopie lässt
+sich nicht unterbrechen. Im Leerlauf endet er nach wenigen Sekunden.
+.TP
+.B stopp \-\-herunterfahren
+Wie
+.BR stopp ,
+danach fährt der Dirigent den Rechner herunter. Läuft er nicht, fährt der Befehl den Rechner sofort
+herunter. Ein späteres
+.B stopp
+ohne den Schalter nimmt das Herunterfahren zurück.
+.TP
+.B stand
+Zeigen, ob er läuft, was gerade dran ist und wie viel je Aufgabe offen ist. Das Zählen ruft die
+.BR \-\-stand -Ausgaben
+der Programme auf und kann einige Sekunden dauern. Ohne Befehl gilt
+.BR stand .
+.TP
+.B log
+Das Protokoll fortlaufend anzeigen. Strg+C beendet nur die Anzeige.
+.TP
+.B umbenennen
+Archivierte Kursaufnahmen nach dem Kursplan benennen; ohne
+.B \-\-ausfuehren
+nur anzeigen. Nicht, während der Dirigent läuft.
+.TP
+.B profil
+Den Fortschritt jetzt in die Profilfelder des Lesesaal-Kontos schreiben;
+.B \-\-probe
+zeigt nur.
+.SH DAUERBETRIEB
+Ist nichts offen, kommt zwei Runden lang keine Aufgabe voran oder ist die Sperre des Lesesaals
+zwei Blöcke lang belegt, wartet der Dirigent
+.I [dauerbetrieb] leerlauf_minuten
+(Vorgabe 120) und schaut dann nach neuer Arbeit: Zettel holen, Kursaufnahmen, Finanzpresse, neue
+Transkripte. Zwei feste Termine am Tag:
+.TP
+.IR tagesbeginn " (Vorgabe 05:00)"
+Bestandsbericht, Zettel holen, Kursaufnahmen, Finanzpresse, Lesesaal-Tagesbetrieb, danach neue
+Transkripte.
+.TP
+.IR bericht " (Vorgabe 22:00)"
+Zettel schreiben, Bericht als Direktnachricht und Profil. Danach zählt der Bericht neu.
+.PP
+Ein Block endet spätestens am nächsten Termin. Der Tagesbetrieb darf im Dauerbetrieb höchstens
+.I [dauerbetrieb] tagesbetrieb_hoechstens_minuten
+laufen (Vorgabe 120).
+.SH GRENZEN
+Abschrift und Anreicherung bekommen die Blocklänge als
+.BR \-\-minuten ,
+Aufarbeitung und Finanzpresse das Blockende als Datum mit Uhrzeit, etwa
+.BR "\-\-archiv\-bis 2026\-12\-14T01:30" .
+\(:Uberzieht ein Schritt seine Grenze um mehr als
+.IR "[zeit] nachlauf_minuten" ,
+beendet ihn der Dirigent samt Unterprozessen: SIGINT, nach je einer Minute SIGTERM und SIGKILL.
+Kursaufnahmen haben keine solche Grenze.
+.I [zeit.mindestens_minuten]
+nennt je Aufgabe, wie viele Minuten bis zum Ende des Laufs oder zum nächsten Termin bleiben müssen,
+damit sie noch beginnt.
+.SH DATEIEN
+.TP
+.I config.toml
+Einstellungen im Repo:
+.IR [pfade] ,
+.IR [zeit] ,
+.IR [dauerbetrieb] ,
+.IR [lesesaal] ,
+.IR [zettelkasten] ,
+.IR [kursaufnahmen] ,
+.IR [ollama] ,
+.IR [finanzpresse] ,
+.IR [nachricht] ,
+.IR [profil] ,
+.IR [aufgaben] .
+.TP
+.I config.lokal.toml
+Einstellungen, die nicht ins Repo gehören, etwa
+.IR "[bericht] befehl" .
+Ergänzt und überschreibt
+.IR config.toml .
+.TP
+.I DATEN/dirigent.log
+Zeilen des Dirigenten.
+.TP
+.I DATEN/logs/
+Ausgaben der Aufgaben je Tag und Aufgabe.
+.TP
+.IR DATEN/stopp ", " DATEN/zustand.json ", " DATEN/dirigent.lock
+Stoppsignal (Inhalt
+.B herunterfahren
+nach
+.BR "stopp \-\-herunterfahren" ),
+Zustand für
+.BR stand ,
+Sperre gegen einen zweiten Lauf.
+.PP
+.I DATEN
+ist
+.IR "[pfade] daten" ,
+auf medienlabor
+.IR /mnt/daten/dirigent .
+.SH BEISPIELE
+.TP
+.B dirigent start
+Dauerbetrieb, bis
+.B dirigent stopp
+kommt.
+.TP
+.B dirigent start \-\-bis 06:00
+\(:Uber Nacht bis morgen 6 Uhr.
+.TP
+.B dirigent stopp \-\-herunterfahren
+Vor dem Schlafengehen: Den laufenden Schritt fertig werden lassen, berichten, ausschalten.
+.SH SIEHE AUCH
+.BR noScribe ,
+.BR ffmpeg (1),
+.BR systemctl (1).
+README.md im Repo dirigent, die Repos lesesaal und zettelkasten.

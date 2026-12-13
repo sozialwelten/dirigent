@@ -4,14 +4,20 @@
 daten = "/mnt/daten/dirigent"          # Zustand, Log und Stoppdatei des Dirigenten
 
 [zeit]
-bis = "17:30"                          # ab dieser Uhrzeit beginnt keine neue Aufgabe mehr
 block_minuten = 90                     # so lange arbeitet eine Aufgabe, bevor die nächste drankommt
 nachlauf_minuten = 15                  # überzieht ein Schritt seine Grenze um mehr, beendet ihn der Dirigent
 neustart_mindestens_minuten = 10       # Aufgabe nach einem Fehler einmal neu starten, wenn vom Block noch so viele Minuten übrig sind; 0 schaltet ab
 sperre_warten_minuten = 2                # belegte Lesesaal-Sperre: so lange warten, dann neu versuchen, bis zur Blockgrenze
 
-[zeit.mindestens_minuten]              # eine Aufgabe beginnt nur, wenn bis [zeit] bis noch so viele Minuten bleiben
+[zeit.mindestens_minuten]              # eine Aufgabe beginnt nur, wenn bis zum Ende des Laufs oder zum nächsten Termin noch so viele Minuten bleiben
 aufarbeitung = 40                      # tagesbetrieb.py beginnt neue Folgen nur bis 30 min vor der Grenze (archiv_reserve_minuten)
+
+[dauerbetrieb]                         # dirigent start ohne --bis: läuft bis dirigent stopp
+leerlauf_minuten = 120                 # nichts offen oder kein Fortschritt: so lange warten, dann nach neuer Arbeit schauen
+tagesbeginn = "05:00"                  # täglich: Bestandsbericht, Zettel holen, Kursaufnahmen, Finanzpresse, Lesesaal-Tagesbetrieb
+bericht = "22:00"                      # täglich: Zettel schreiben, Bericht und Profil
+tagesbetrieb_hoechstens_minuten = 120  # so lange darf der Lesesaal-Tagesbetrieb im Dauerbetrieb laufen; bisher höchstens 52 min
+herunterfahren = ["systemctl", "poweroff"]  # nach dirigent stopp --herunterfahren
 
 [lesesaal]
 ordner = "/home/apollon/Arbeitsmappe_Lokal/Code/lesesaal"

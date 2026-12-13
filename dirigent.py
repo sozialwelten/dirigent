@@ -4,9 +4,12 @@
 Aufruf:
   dirigent.py start [--bis HH:MM] [--ohne-lesesaal]
                         im Hintergrund starten; zuerst der Lesesaal-Tagesbetrieb, danach die
-                        Bestände im Wechsel, bis die Uhrzeit erreicht oder alles erledigt ist
+                        Bestände im Wechsel. Ohne --bis im Dauerbetrieb bis zum Stoppsignal,
+                        mit --bis bis zum nächsten Mal, dass es diese Uhrzeit ist (auch über Mitternacht)
   dirigent.py stand     zeigen, ob er läuft, was gerade dran ist und wie viel noch offen ist
-  dirigent.py stopp     nach dem laufenden Schritt anhalten; keine neue Aufgabe mehr
+  dirigent.py stopp [--herunterfahren]
+                        nach dem laufenden Schritt anhalten; keine neue Aufgabe mehr. Mit
+                        --herunterfahren danach den Rechner ausschalten
   dirigent.py log       das Log fortlaufend anzeigen (Strg+C beendet nur die Anzeige)
   dirigent.py umbenennen [--ausfuehren]
                         archivierte Kursaufnahmen nach dem Kursplan benennen (ohne Schalter nur anzeigen)
@@ -33,11 +36,25 @@ Ablauf eines Laufs:
                       über die Grafikkarte); Original mit Prüfsumme auf die Archivplatte kopieren
                       und erst nach bestandener Prüfung auf der Datenplatte löschen. Danach liegt
                       die verkleinerte Fassung unter dem Namen des Originals neben dem Transkript
-     Eine Aufgabe ohne offene Arbeit wird übersprungen. Sind alle leer, endet der Lauf.
-  4. Ab [zeit] bis beginnt nichts Neues mehr. Der laufende Schritt wird noch fertig.
+     Eine Aufgabe ohne offene Arbeit wird übersprungen. Sind alle leer, endet ein Lauf mit --bis.
+  4. Mit --bis beginnt ab dieser Uhrzeit nichts Neues mehr. Der laufende Schritt wird noch fertig.
+
+Dauerbetrieb (start ohne --bis): Der Dirigent endet nur mit dem Stoppsignal. Ist nichts offen, kommt
+keine Aufgabe voran oder ist die Sperre des Lesesaals zwei Blöcke lang belegt, wartet er
+[dauerbetrieb] leerlauf_minuten (Vorgabe 120) und schaut dann nach neuer Arbeit: Zettel holen,
+Kursaufnahmen, Finanzpresse, neue Transkripte. Zwei feste Termine am Tag:
+  [dauerbetrieb] tagesbeginn (Vorgabe 05:00): Bestandsbericht, Zettel holen, Kursaufnahmen,
+     Finanzpresse, Lesesaal-Tagesbetrieb und danach neue Transkripte, damit die Lesezeit am Morgen
+     bereitsteht.
+  [dauerbetrieb] bericht (Vorgabe 22:00): Zettel schreiben, Bericht und Profil; danach zählt der
+     Bericht neu. Beim Stoppsignal kommt der Bericht über die Zeit seit dem letzten.
+Ein Block endet spätestens am nächsten Termin. Der Lesesaal-Tagesbetrieb darf im Dauerbetrieb
+höchstens [dauerbetrieb] tagesbetrieb_hoechstens_minuten laufen (Vorgabe 120), danach greift wie
+sonst [zeit] nachlauf_minuten.
 
 Überzogene Blöcke: Abschrift, Anreicherung und Aufarbeitung enden normalerweise selbst an der
-Blockgrenze, der Lesesaal-Tagesbetrieb vor [zeit] bis. Hängt ein Schritt und überzieht seine
+Blockgrenze, der Lesesaal-Tagesbetrieb vor dem Ende des Laufs, im Dauerbetrieb nach
+[dauerbetrieb] tagesbetrieb_hoechstens_minuten. Hängt ein Schritt und überzieht seine
 Grenze um mehr als [zeit] nachlauf_minuten, beendet ihn der Dirigent samt aller Unterprozesse:
 erst SIGINT, nach je einer Minute SIGTERM und SIGKILL. Die Programme setzen beim nächsten
 Block dort fort, wo ihr Stand steht. Kursaufnahmen haben keine solche Grenze.
@@ -57,13 +74,14 @@ zwei Blöcke hintereinander durchgehend belegt war, endet der Lauf mit dieser Be
 06.12.2026 hielt ein Versand der Finanzpresse von Hand die Sperre, die Aufarbeitung endete zweimal mit
 Exit-Code 1, und der Dirigent beendete den Lauf um 12:09 statt um 21:00 Uhr.
 
-Restzeit: [zeit.mindestens_minuten] nennt je Aufgabe, wie viele Minuten bis [zeit] bis mindestens bleiben
-müssen, damit sie noch beginnt. Reicht die Zeit für keine offene Aufgabe mehr, endet der Lauf mit
-„Restzeit zu kurz“. Anlass: Am 08.12.2026 startete der Dirigent um 16:34 Uhr bei Ende 17:00 die
+Restzeit: [zeit.mindestens_minuten] nennt je Aufgabe, wie viele Minuten bis zum Ende des Laufs oder zum
+nächsten Termin mindestens bleiben müssen, damit sie noch beginnt. Reicht die Zeit für keine offene
+Aufgabe mehr, endet ein Lauf mit --bis mit „Restzeit zu kurz“, im Dauerbetrieb wartet der Dirigent
+auf den Termin. Anlass: Am 08.12.2026 startete der Dirigent um 16:34 Uhr bei Ende 17:00 die
 Aufarbeitung zweimal. Sie endete sofort, weil tagesbetrieb.py neue Folgen nur bis 30 Minuten vor der
 Grenze beginnt, und der Lauf endete mit der falschen Meldung „Zwei Runden ohne Fortschritt“.
 
-Am Ende jedes Laufs: fertige Einheiten der Zettelkasten-Konten in den Zettelkasten-Vault schreiben
+Am Ende jedes Laufs und im Dauerbetrieb täglich zum Termin bericht: fertige Einheiten der Zettelkasten-Konten in den Zettelkasten-Vault schreiben
 (schreiben.py --nur-zettelkasten, abschalten mit [zettelkasten] schreiben = false). Einheiten aus Twitter,
 Karten und anderen Mastodon-Konten schreibt der Dirigent nie, das bleibt Handarbeit. Danach Bericht als Direktnachricht ([nachricht]) und der Fortschritt als Balken
 in den Profilfeldern des Lesesaal-Kontos ([profil]), beides über Skripte des Lesesaals.
@@ -71,7 +89,8 @@ in den Profilfeldern des Lesesaal-Kontos ([profil]), beides über Skripte des Le
 Vor jeder Aufgabe entlädt der Dirigent alle Modelle aus Ollama, damit das Modell der nächsten Aufgabe ganz
 auf die Grafikkarten passt (siehe modelle_entladen). Abschalten mit [ollama] entladen = false.
 
-Der Dirigent fährt den Rechner nie herunter und startet nichts von selbst. Jede Aufgabe
+Der Dirigent startet nichts von selbst und fährt den Rechner nur herunter, wenn das Stoppsignal mit
+stopp --herunterfahren kam ([dauerbetrieb] herunterfahren, Vorgabe systemctl poweroff). Jede Aufgabe
 nutzt ihre eigene Sperre, Stoppdatei und Temperaturpause. Die Ausgaben der Aufgaben landen
 je Tag und Aufgabe unter DATEN/logs/, die Zeilen des Dirigenten in DATEN/dirigent.log.
 """
@@ -97,6 +116,20 @@ PROJEKT = Path(__file__).resolve().parent
 NEUSTART_AUFGABEN = ("abschrift", "anreicherung", "aufarbeitung")
 SPERRE_BELEGT = 5      # Exit-Code der Aufgaben, wenn die Sperre des Lesesaals belegt ist
 BERICHT_ZEICHEN = 470  # nachricht.py setzt „@konto “ davor und schneidet nach 490 Zeichen ab
+ENDLOS = datetime(9999, 1, 1)  # Ende im Dauerbetrieb; weit genug, dass auch ENDLOS + nachlauf gültig bleibt
+
+
+def naechste(uhrzeit_text, nach=None):
+    """Der nächste Zeitpunkt nach nach (Vorgabe jetzt) mit dieser Uhrzeit HH:MM, heute oder morgen."""
+    nach = nach or datetime.now()
+    stunde, _, minute = uhrzeit_text.partition(":")
+    ziel = nach.replace(hour=int(stunde), minute=int(minute or 0), second=0, microsecond=0)
+    return ziel if ziel > nach else ziel + timedelta(days=1)
+
+
+def zeitraum(beginn, ende):
+    """„13.12. 22:00 bis 23:10“, über Mitternacht „13.12. 22:00 bis 14.12. 22:00“."""
+    return f"{beginn:%d.%m. %H:%M} bis " + (f"{ende:%H:%M}" if ende.date() == beginn.date() else f"{ende:%d.%m. %H:%M}")
 
 
 def lade_konfiguration():
@@ -141,6 +174,13 @@ class Dirigent:
         self.sperre_warten = timedelta(minutes=float(konf["zeit"].get("sperre_warten_minuten", 2)))
         self.lesesaal_sperre = Path(konf["lesesaal"].get("daten", "/mnt/daten/lesesaal")) / "tagesbetrieb.lock"
         self.block_gesperrt = False   # hat die belegte Sperre den letzten Block ganz verhindert?
+        dauer = konf.get("dauerbetrieb", {})
+        self.leerlauf_dauer = timedelta(minutes=float(dauer.get("leerlauf_minuten", 120)))
+        self.tagesbeginn_um = str(dauer.get("tagesbeginn", "05:00"))
+        self.bericht_um = str(dauer.get("bericht", "22:00"))
+        self.tagesbetrieb_hoechstens = timedelta(minutes=float(dauer.get("tagesbetrieb_hoechstens_minuten", 120)))
+        self.herunterfahren_befehl = list(dauer.get("herunterfahren", ["systemctl", "poweroff"]))
+        self.termine = {}      # im Dauerbetrieb: nächster Tagesbeginn und nächster Bericht
         # für den Bericht am Ende eines Laufs
         self.bloecke = []      # (Aufgabe, Sekunden)
         self.vorfaelle = []    # beendete Schritte, Exit-Codes ungleich 0, Warnungen
@@ -155,6 +195,20 @@ class Dirigent:
 
     def gestoppt(self):
         return self.stoppdatei.exists()
+
+    def herunterfahren_gewuenscht(self):
+        """Das Stoppsignal kam mit stopp --herunterfahren."""
+        try:
+            return self.stoppdatei.read_text(encoding="utf-8").strip() == "herunterfahren"
+        except OSError:
+            return False
+
+    def grenze(self, ende):
+        """ende, im Dauerbetrieb aber nicht über den nächsten Termin hinaus."""
+        return min([ende, *self.termine.values()])
+
+    def termin_faellig(self):
+        return any(datetime.now() >= t for t in self.termine.values())
 
     def sperre_halter(self):
         """Wer die Sperre des Lesesaals hält, aus /proc/locks: „PID Befehl“, sonst „unbekannt“."""
@@ -387,7 +441,7 @@ class Dirigent:
         self.log("Finanzpresse")
         self.modelle_entladen()
         code, sek = self.aufgabe_ausfuehren(
-            "finanzpresse", [self.python(self.lesesaal), "finanzpresse.py", "--bis", f"{bis:%H:%M}"],
+            "finanzpresse", [self.python(self.lesesaal), "finanzpresse.py", "--bis", f"{bis:%Y-%m-%dT%H:%M}"],
             self.lesesaal, frist=bis)
         self.log(f"  Finanzpresse fertig nach {sek / 60:.0f} min, Exit-Code {code}")
         self.bloecke.append(("finanzpresse", sek))
@@ -395,10 +449,13 @@ class Dirigent:
             self.vorfaelle.append(f"finanzpresse Exit-Code {code} ({datetime.now():%H:%M})")
 
     def lesesaal_tagesbetrieb(self, bis):
-        self.zustand(aufgabe="lesesaal", seit=datetime.now().isoformat(timespec="seconds"))
+        """Tagesbetrieb ohne Aufarbeitung. Laufen darf er bis bis, im Dauerbetrieb höchstens
+        [dauerbetrieb] tagesbetrieb_hoechstens_minuten; auf die Sperre warten höchstens einen Block lang."""
+        if self.termine:
+            bis = min(bis, datetime.now() + self.tagesbetrieb_hoechstens)
+        self.zustand(aufgabe="lesesaal", seit=datetime.now().isoformat(timespec="seconds"), block_bis="")
         self.log("Lesesaal-Tagesbetrieb")
         self.modelle_entladen()
-        # warten höchstens einen Block lang, laufen darf der Tagesbetrieb wie bisher bis zum Ende des Laufs
         code, sek = self.mit_sperre_warten(
             "lesesaal", [self.python(self.lesesaal), "tagesbetrieb.py", "--ohne-archiv"], self.lesesaal,
             min(bis, datetime.now() + timedelta(minutes=int(self.konf["zeit"].get("block_minuten", 90)))), frist=bis)
@@ -416,8 +473,8 @@ class Dirigent:
             return [self.python(self.zettelkasten), "abschreiben.py", "--minuten", str(minuten)], self.zettelkasten
         if name == "anreicherung":
             return [self.python(self.zettelkasten), "anreichern.py", "--minuten", str(minuten)], self.zettelkasten
-        return ([self.python(self.lesesaal), "tagesbetrieb.py", "--nur-archiv", "--archiv-bis", f"{ende:%H:%M}"],
-                self.lesesaal)
+        return ([self.python(self.lesesaal), "tagesbetrieb.py", "--nur-archiv", "--archiv-bis",
+                 f"{ende:%Y-%m-%dT%H:%M}"], self.lesesaal)
 
     def fuehre(self, name, ende):
         self.zustand(aufgabe=name, seit=datetime.now().isoformat(timespec="seconds"),
@@ -680,7 +737,7 @@ class Dirigent:
         code, text = self.kurz_ausfuehren("zettelkasten", [py, "holen.py"], self.zettelkasten, 15)
         neu = re.search(r"Neue Beiträge zusammen: (\d+)", text)
         if code == 0 and neu:
-            self.zettel["geholt"] = int(neu.group(1))
+            self.zettel["geholt"] = self.zettel.get("geholt", 0) + int(neu.group(1))  # im Dauerbetrieb mehrmals je Bericht
             self.log(f"Zettel holen: {neu.group(1)} neue Beiträge")
         else:
             grund = self.letzte_zeile(text)
@@ -754,7 +811,7 @@ class Dirigent:
         Ein Fehler beim Senden hält nichts auf."""
         if not self.konf.get("nachricht", {}).get("aktiv", True):
             return
-        zeilen = [f"Dirigent {beginn:%d.%m.} {beginn:%H:%M} bis {datetime.now():%H:%M}, {grund}"]
+        zeilen = [f"Dirigent {zeitraum(beginn, datetime.now())}, {grund}"]
         je = {}
         for name, sek in self.bloecke:
             anzahl, summe = je.get(name, (0, 0))
@@ -820,7 +877,7 @@ class Dirigent:
             zeilen.append(f"{name.capitalize()}|{'█' * voll}{'▒' * (10 - voll)} {anteil * 100:.0f} % · "
                           f"{offen:,} offen".replace(",", "."))
         self.zustand(hoechst=hoechst)
-        zeilen.append(f"Letzter Lauf|{beginn:%d.%m.} {beginn:%H:%M} bis {ende:%H:%M}")
+        zeilen.append(f"Letzter Lauf|{zeitraum(beginn, ende)}")
         return zeilen
 
     def profil_aktualisieren(self, zaehlung, beginn, ende, probe=False):
@@ -843,80 +900,184 @@ class Dirigent:
     def zustand_lesen(self):
         return json.loads(self.zustand_pfad.read_text(encoding="utf-8")) if self.zustand_pfad.exists() else {}
 
-    def lauf(self, bis, ohne_lesesaal):
-        beginn = datetime.now()
-        self.stoppdatei.unlink(missing_ok=True)
-        self.zustand(pid=os.getpid(), beginn=datetime.now().isoformat(timespec="seconds"),
-                     bis=bis.isoformat(timespec="minutes"), aufgabe="", seit="", block_bis="")
-        self.log(f"===== Dirigent, bis {bis:%H:%M}")
+    def abschnitt_beginnen(self):
+        """Ab hier zählen Blöcke, Vorfälle und Zettel für den nächsten Bericht neu."""
+        self.bloecke, self.vorfaelle, self.zettel = [], [], {}
         if not os.path.ismount(self.archiv_platte):
             self.log(f"  Achtung: Archivplatte {self.archiv_platte} nicht eingehängt, Kursaufnahmen werden ausgelassen")
-            self.vorfaelle.append("Archivplatte beim Start nicht eingehängt")
-        self.bestandsbericht()
+            self.vorfaelle.append("Archivplatte nicht eingehängt")
+        return datetime.now()
+
+    def neues_holen(self, bestandsbericht):
+        """Bestandsbericht (nur zu Beginn und zum Tagesbeginn) und neue Zettel."""
+        if bestandsbericht:
+            self.bestandsbericht()
         self.zettel_holen()
-        reihe = self.konf["aufgaben"]["reihe"]
-        vorher = {name: self.offen(name) for name in reihe}
+
+    def neues_einlaufen(self, ende, lesesaal, lesesaal_zuerst=False):
+        """Kursaufnahmen einsortieren und benennen, Finanzpresse, neue Transkripte, Lesesaal-Tagesbetrieb.
+
+        Beim Start von Hand kommen die Transkripte vor dem Tagesbetrieb, damit die Abschrift am Tag nach
+        dem Kurs vorliegt. Zum Tagesbeginn kommt der Tagesbetrieb zuerst, damit die Lesezeit am Morgen
+        nicht hinter einer langen Transkription wartet (noScribe braucht etwa 16 min je Stunde Aufnahme)."""
         self.einsortieren()
         self.benennen()
-        self.finanzpresse(bis)
-        self.neue_transkripte(bis)
-        if not ohne_lesesaal and not self.gestoppt() and datetime.now() < bis:
-            self.lesesaal_tagesbetrieb(bis)
+        self.finanzpresse(self.grenze(ende))
+        mit_lesesaal = lesesaal and not self.gestoppt() and datetime.now() < ende
+        if mit_lesesaal and lesesaal_zuerst:
+            self.lesesaal_tagesbetrieb(ende)
+        self.neue_transkripte(self.grenze(ende))
+        if mit_lesesaal and not lesesaal_zuerst and not self.gestoppt() and datetime.now() < ende:
+            self.lesesaal_tagesbetrieb(ende)
+
+    def runde(self, reihe, ende, block, mindestens):
+        """Einmal durch die Reihe. Gibt (gearbeitet, lange, gesperrt, zu_knapp) zurück."""
+        gearbeitet, lange, gesperrt, zu_knapp = False, False, False, False
+        for name in reihe:
+            grenze = self.grenze(ende)
+            if self.gestoppt() or datetime.now() >= grenze:
+                break
+            self.finanzpresse(grenze)
+            if self.gestoppt() or datetime.now() >= grenze:
+                break
+            if name == "kursaufnahmen" and not os.path.ismount(self.archiv_platte):
+                # sonst zählte die sofort endende Aufgabe als Arbeit, und statt „Alle Bestände erledigt“
+                # käme „Zwei Runden ohne Fortschritt“
+                self.log(f"{name}: Archivplatte nicht eingehängt, ausgelassen")
+                continue
+            offen = self.offen(name)
+            if offen == 0:
+                self.log(f"{name}: nichts offen")
+                continue
+            rest = (grenze - datetime.now()).total_seconds() / 60
+            if rest < float(mindestens.get(name, 0)):
+                self.log(f"{name}: {offen} offen, aber bis {grenze:%H:%M} nur noch {rest:.0f} min, "
+                         f"zu knapp (mindestens {mindestens[name]} min)")
+                zu_knapp = True
+                continue
+            gearbeitet = True
+            if self.fuehre(name, min(datetime.now() + block, grenze)) > 120:
+                lange = True
+            gesperrt = gesperrt or self.block_gesperrt
+        return gearbeitet, lange, gesperrt, zu_knapp
+
+    def leerlauf(self, ende):
+        """Warten bis zum nächsten Blick nach neuer Arbeit, zum nächsten Termin oder bis zum Stoppsignal."""
+        bis = min([datetime.now() + self.leerlauf_dauer, ende, *self.termine.values()])
+        self.zustand(aufgabe="leerlauf", seit=datetime.now().isoformat(timespec="seconds"),
+                     block_bis=bis.isoformat(timespec="minutes"))
+        self.log(f"Leerlauf bis {bis:%H:%M}")
+        while datetime.now() < bis and not self.gestoppt():
+            time.sleep(10)
+
+    def berichten(self, abschnitt, vorher, reihe, grund):
+        """Zettel schreiben, Bericht und Profil über die Zeit seit abschnitt."""
+        self.zettel_schreiben()
+        zaehlung = {name: self.zaehlen(name) for name in reihe}
+        self.tagesbericht(abschnitt, grund, vorher, {name: z[0] for name, z in zaehlung.items()})
+        self.profil_aktualisieren(zaehlung, abschnitt, datetime.now())
+
+    def lauf(self, bis, ohne_lesesaal):
+        """Ein Lauf bis bis, ohne bis im Dauerbetrieb bis zum Stoppsignal.
+
+        Im Dauerbetrieb führt ein Leerlauf statt zum Ende, wenn nichts offen ist, keine Aufgabe vorankommt
+        oder die Sperre belegt ist. Danach wird neu nach Arbeit geschaut."""
+        beginn = datetime.now()
+        dauer = bis is None
+        ende = ENDLOS if dauer else bis
+        self.stoppdatei.unlink(missing_ok=True)
+        self.zustand(pid=os.getpid(), beginn=beginn.isoformat(timespec="seconds"),
+                     bis="" if dauer else bis.isoformat(timespec="minutes"), aufgabe="", seit="", block_bis="")
+        if dauer:
+            self.termine = {"tagesbeginn": naechste(self.tagesbeginn_um), "bericht": naechste(self.bericht_um)}
+            self.log(f"===== Dirigent im Dauerbetrieb bis zum Stoppsignal, Tagesbeginn {self.tagesbeginn_um}, "
+                     f"Bericht {self.bericht_um}, Leerlauf {self.leerlauf_dauer.total_seconds() / 60:.0f} min")
+        else:
+            self.termine = {}
+            self.log(f"===== Dirigent, bis {bis:%d.%m. %H:%M}")
+        reihe = self.konf["aufgaben"]["reihe"]
+        abschnitt = self.abschnitt_beginnen()
+        self.neues_holen(bestandsbericht=True)
+        vorher = {name: self.offen(name) for name in reihe}
+        self.neues_einlaufen(ende, lesesaal=not ohne_lesesaal)
         block = timedelta(minutes=int(self.konf["zeit"].get("block_minuten", 90)))
-        ohne_fortschritt, gesperrt, abbruch = 0, 0, ""
         mindestens = self.konf["zeit"].get("mindestens_minuten", {})
-        while not self.gestoppt() and datetime.now() < bis:
-            gearbeitet, lange, runde_gesperrt, zu_knapp = False, False, False, False
-            for name in reihe:
-                if self.gestoppt() or datetime.now() >= bis:
-                    break
-                self.finanzpresse(bis)
-                if self.gestoppt() or datetime.now() >= bis:
-                    break
-                offen = self.offen(name)
-                if offen == 0:
-                    self.log(f"{name}: nichts offen")
-                    continue
-                rest = (bis - datetime.now()).total_seconds() / 60
-                if rest < float(mindestens.get(name, 0)):
-                    self.log(f"{name}: {offen} offen, aber bis {bis:%H:%M} nur noch {rest:.0f} min, "
-                             f"zu knapp (mindestens {mindestens[name]} min)")
-                    zu_knapp = True
-                    continue
-                gearbeitet = True
-                if self.fuehre(name, min(datetime.now() + block, bis)) > 120:
-                    lange = True
-                runde_gesperrt = runde_gesperrt or self.block_gesperrt
+        ohne_fortschritt, gesperrt, abbruch, nach_leerlauf = 0, 0, "", False
+        while not self.gestoppt() and datetime.now() < ende:
+            if self.termine and datetime.now() >= self.termine["bericht"]:
+                self.termine["bericht"] = naechste(self.bericht_um)
+                self.log("Bericht des Tages")
+                self.berichten(abschnitt, vorher, reihe, "läuft weiter")
+                abschnitt = self.abschnitt_beginnen()
+                vorher = {name: self.offen(name) for name in reihe}
+                continue
+            if self.termine and datetime.now() >= self.termine["tagesbeginn"]:
+                self.termine["tagesbeginn"] = naechste(self.tagesbeginn_um)
+                self.log("Tagesbeginn")
+                self.neues_holen(bestandsbericht=True)
+                self.neues_einlaufen(ende, lesesaal=True, lesesaal_zuerst=True)
+                ohne_fortschritt, gesperrt, nach_leerlauf = 0, 0, False
+                continue
+            if nach_leerlauf:
+                nach_leerlauf = False
+                self.log("Nach neuer Arbeit schauen")
+                self.neues_holen(bestandsbericht=False)
+                self.neues_einlaufen(ende, lesesaal=False)
+                continue
+            gearbeitet, lange, runde_gesperrt, zu_knapp = self.runde(reihe, ende, block, mindestens)
+            if self.gestoppt() or datetime.now() >= ende or self.termin_faellig():
+                continue
             if not gearbeitet:
-                if zu_knapp:
+                if zu_knapp and not dauer:
                     self.log(f"Restzeit bis {bis:%H:%M} zu kurz für einen weiteren Block. Ende.")
                     abbruch = "Restzeit zu kurz"
+                    break
+                if zu_knapp:
+                    self.log("Restzeit bis zum nächsten Termin zu kurz für einen weiteren Block.")
                 else:
                     self.log("Alle Bestände erledigt.")
-                break
-            if runde_gesperrt and not lange:
+                    if not dauer:
+                        break
+            elif runde_gesperrt and not lange:
                 # Die Sperre hat gearbeitet verhindert, das ist kein fehlender Fortschritt der Aufgaben
                 gesperrt += 1
-                if gesperrt >= 2:
-                    self.log(f"Sperre des Lesesaals zwei Blöcke lang belegt von {self.sperre_halter()}. Ende.")
+                if gesperrt < 2:
+                    continue
+                self.log(f"Sperre des Lesesaals zwei Blöcke lang belegt von {self.sperre_halter()}."
+                         + ("" if dauer else " Ende."))
+                if not dauer:
                     self.vorfaelle.append("Lauf beendet: Sperre des Lesesaals zwei Blöcke lang belegt")
                     abbruch = "Sperre belegt"
                     break
-                continue
-            gesperrt = 0
-            ohne_fortschritt = 0 if lange else ohne_fortschritt + 1
-            if ohne_fortschritt >= 2:
-                self.log("Zwei Runden ohne Fortschritt: Läuft etwas anderes auf den Grafikkarten? Ende.")
-                break
+                self.vorfaelle.append(f"Sperre des Lesesaals zwei Blöcke lang belegt, Leerlauf ({datetime.now():%H:%M})")
+            else:
+                gesperrt = 0
+                ohne_fortschritt = 0 if lange else ohne_fortschritt + 1
+                if ohne_fortschritt < 2:
+                    continue
+                self.log("Zwei Runden ohne Fortschritt: Läuft etwas anderes auf den Grafikkarten?"
+                         + ("" if dauer else " Ende."))
+                if not dauer:
+                    break
+                self.vorfaelle.append(f"zwei Runden ohne Fortschritt, Leerlauf ({datetime.now():%H:%M})")
+            self.leerlauf(ende)
+            ohne_fortschritt, gesperrt, nach_leerlauf = 0, 0, True
         grund = "Stoppsignal" if self.gestoppt() else (
-            "Uhrzeit erreicht" if datetime.now() >= bis else (abbruch or "fertig"))
-        self.zettel_schreiben()
+            "Uhrzeit erreicht" if datetime.now() >= ende else (abbruch or "fertig"))
+        herunterfahren = self.herunterfahren_gewuenscht()
         self.log(f"===== Ende ({grund})")
-        zaehlung = {name: self.zaehlen(name) for name in reihe}
-        self.tagesbericht(beginn, grund, vorher, {name: z[0] for name, z in zaehlung.items()})
-        self.profil_aktualisieren(zaehlung, beginn, datetime.now())
+        self.berichten(abschnitt, vorher, reihe, grund)
         self.zustand(aufgabe="", seit="", block_bis="", ende=datetime.now().isoformat(timespec="seconds"))
         self.stoppdatei.unlink(missing_ok=True)
+        if herunterfahren:
+            self.log(f"Herunterfahren: {' '.join(self.herunterfahren_befehl)}")
+            try:
+                erg = subprocess.run(self.herunterfahren_befehl, capture_output=True, text=True, timeout=120)
+                meldung = (erg.stdout + erg.stderr).strip()
+                if erg.returncode or meldung:
+                    self.log(f"  Herunterfahren: Exit-Code {erg.returncode} {meldung[:200]}")
+            except (OSError, subprocess.TimeoutExpired) as fehler:
+                self.log(f"  Herunterfahren fehlgeschlagen: {fehler}")
 
 
 def sperre_halten(dirigent):
@@ -937,26 +1098,39 @@ def laeuft(dirigent):
 
 
 def uhrzeit(text):
-    stunde, _, minute = text.partition(":")
-    ziel = datetime.now().replace(hour=int(stunde), minute=int(minute or 0), second=0, microsecond=0)
-    return ziel
+    """Ende eines Laufs: Datum mit Uhrzeit (2026-12-14T06:00) oder HH:MM, dann das nächste Mal, dass es so spät ist."""
+    return datetime.fromisoformat(text) if "T" in text else naechste(text)
+
+
+def kurz(iso):
+    """Zeitpunkt aus zustand.json kurz: heute nur die Uhrzeit, sonst mit Datum."""
+    try:
+        zeit = datetime.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return "?"
+    return f"{zeit:%H:%M}" if zeit.date() == datetime.now().date() else f"{zeit:%d.%m. %H:%M}"
 
 
 def befehl_start(dirigent, args):
     if laeuft(dirigent):
         print("Der Dirigent läuft schon. Stand: dirigent stand")
         return
-    bis = args.bis or dirigent.konf["zeit"]["bis"]
-    if datetime.now() >= uhrzeit(bis):
-        print(f"Es ist schon nach {bis}. Mit --bis HH:MM eine spätere Uhrzeit angeben.")
-        return
-    befehl = [sys.executable, str(Path(__file__).resolve()), "lauf", "--bis", bis]
+    befehl = [sys.executable, str(Path(__file__).resolve()), "lauf"]
+    if args.bis:
+        bis = uhrzeit(args.bis)
+        if bis <= datetime.now():
+            print(f"{bis:%d.%m. %H:%M} ist schon vorbei.")
+            return
+        befehl += ["--bis", bis.isoformat(timespec="minutes")]
+        dauer = f"bis {kurz(bis.isoformat())}"
+    else:
+        dauer = "im Dauerbetrieb bis zum Stoppsignal"
     if args.ohne_lesesaal:
         befehl.append("--ohne-lesesaal")
     with open(dirigent.log_pfad, "a", encoding="utf-8") as log:
         subprocess.Popen(befehl, cwd=PROJEKT, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                          start_new_session=True, env=dict(os.environ, PYTHONUNBUFFERED="1"))
-    print(f"Dirigent gestartet, bis {bis}. Stand: dirigent stand, Log: dirigent log, Anhalten: dirigent stopp")
+    print(f"Dirigent gestartet, {dauer}. Stand: dirigent stand, Log: dirigent log, Anhalten: dirigent stopp")
     if not os.path.ismount(dirigent.archiv_platte):
         print(f"Achtung: Archivplatte {dirigent.archiv_platte} nicht eingehängt, Kursaufnahmen werden ausgelassen.\n"
               f"Gehäuse aus- und wieder einschalten, dann: sudo mount {dirigent.archiv_platte}")
@@ -966,17 +1140,22 @@ def befehl_lauf(dirigent, args):
     sperre = sperre_halten(dirigent)
     if sperre is None:
         raise SystemExit("Der Dirigent läuft schon.")
-    dirigent.lauf(uhrzeit(args.bis or dirigent.konf["zeit"]["bis"]), args.ohne_lesesaal)
+    dirigent.lauf(uhrzeit(args.bis) if args.bis else None, args.ohne_lesesaal)
 
 
 def befehl_stand(dirigent, _args):
     z = json.loads(dirigent.zustand_pfad.read_text(encoding="utf-8")) if dirigent.zustand_pfad.exists() else {}
     if laeuft(dirigent):
         jetzt = z.get("aufgabe") or "zwischen zwei Aufgaben"
-        seit = f" seit {z['seit'][11:16]}" if z.get("seit") else ""
-        block = f", Block bis {z['block_bis'][11:16]}" if z.get("block_bis") else ""
-        print(f"Läuft seit {z.get('beginn', '?')[11:16]}, bis {z.get('bis', '?')[11:16]}. Gerade: {jetzt}{seit}{block}"
-              + (", Stoppsignal gesetzt" if dirigent.gestoppt() else ""))
+        seit = f" seit {kurz(z['seit'])}" if z.get("seit") else ""
+        block = f", Block bis {kurz(z['block_bis'])}" if z.get("block_bis") else ""
+        if jetzt == "leerlauf":
+            jetzt, seit, block = f"Leerlauf bis {kurz(z.get('block_bis'))}", "", ""
+        dauer = f"bis {kurz(z['bis'])}" if z.get("bis") else "im Dauerbetrieb"
+        stopp = ""
+        if dirigent.gestoppt():
+            stopp = ", Stoppsignal gesetzt" + (", danach herunterfahren" if dirigent.herunterfahren_gewuenscht() else "")
+        print(f"Läuft seit {kurz(z.get('beginn'))}, {dauer}. Gerade: {jetzt}{seit}{block}{stopp}")
     else:
         print("Läuft nicht." + (f" Letztes Ende: {z['ende'][:16].replace('T', ' ')}" if z.get("ende") else ""))
     print("\nOffen:")
@@ -996,11 +1175,17 @@ def befehl_stand(dirigent, _args):
             print(f"  {zeile}")
 
 
-def befehl_stopp(dirigent, _args):
+def befehl_stopp(dirigent, args):
+    """Stoppsignal setzen. Mit --herunterfahren schaltet der Dirigent den Rechner nach seinem Ende aus,
+    läuft er nicht, sofort. Ein späteres stopp ohne --herunterfahren nimmt das zurück."""
     if not laeuft(dirigent):
-        print("Der Dirigent läuft nicht.")
+        if args.herunterfahren:
+            print(f"Der Dirigent läuft nicht. Herunterfahren: {' '.join(dirigent.herunterfahren_befehl)}")
+            subprocess.run(dirigent.herunterfahren_befehl)
+        else:
+            print("Der Dirigent läuft nicht.")
         return
-    dirigent.stoppdatei.touch()
+    dirigent.stoppdatei.write_text("herunterfahren\n" if args.herunterfahren else "", encoding="utf-8")
     z = json.loads(dirigent.zustand_pfad.read_text(encoding="utf-8")) if dirigent.zustand_pfad.exists() else {}
     aufgabe = z.get("aufgabe", "")
     if aufgabe in ("transkription", "kursaufnahmen"):
@@ -1009,7 +1194,12 @@ def befehl_stopp(dirigent, _args):
         (Path(dirigent.konf["lesesaal"]["daten"]) / "stopp").touch()
     elif aufgabe in ("abschrift", "anreicherung"):
         (Path(dirigent.konf["zettelkasten"]["daten"]) / "stopp").touch()
-    print(f"Stoppsignal gesetzt. {aufgabe or 'Der laufende Schritt'} wird noch fertig, dann endet der Dirigent.")
+    if aufgabe == "leerlauf":
+        print("Stoppsignal gesetzt. Der Dirigent ist im Leerlauf und endet in wenigen Sekunden"
+              + (", danach fährt er den Rechner herunter." if args.herunterfahren else "."))
+    else:
+        print(f"Stoppsignal gesetzt. {aufgabe or 'Der laufende Schritt'} wird noch fertig, dann endet der Dirigent"
+              + (" und fährt den Rechner herunter." if args.herunterfahren else "."))
 
 
 def befehl_umbenennen(dirigent, args):
@@ -1040,10 +1230,12 @@ def main():
     start = unter.add_parser("start", help="im Hintergrund starten")
     lauf = unter.add_parser("lauf", help="im Vordergrund laufen (so startet ihn start)")
     for p in (start, lauf):
-        p.add_argument("--bis", metavar="HH:MM", help="ab dieser Uhrzeit nichts Neues mehr beginnen")
+        p.add_argument("--bis", metavar="HH:MM", help="ab dieser Uhrzeit nichts Neues mehr beginnen; "
+                       "ohne --bis Dauerbetrieb bis zum Stoppsignal")
         p.add_argument("--ohne-lesesaal", action="store_true", help="den Lesesaal-Tagesbetrieb auslassen")
     unter.add_parser("stand", help="zeigen, was läuft und was offen ist")
-    unter.add_parser("stopp", help="nach dem laufenden Schritt anhalten")
+    stopp = unter.add_parser("stopp", help="nach dem laufenden Schritt anhalten")
+    stopp.add_argument("--herunterfahren", action="store_true", help="danach den Rechner ausschalten")
     unter.add_parser("log", help="das Log fortlaufend anzeigen")
     umb = unter.add_parser("umbenennen", help="archivierte Kursaufnahmen nach dem Kursplan benennen")
     umb.add_argument("--ausfuehren", action="store_true", help="wirklich umbenennen, sonst nur anzeigen")
