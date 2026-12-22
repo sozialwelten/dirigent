@@ -118,6 +118,9 @@ PROJEKT = Path(__file__).resolve().parent
 NEUSTART_AUFGABEN = ("abschrift", "anreicherung", "aufarbeitung", "sichtung")
 SPERRE_BELEGT = 5      # Exit-Code der Aufgaben, wenn die Sperre des Lesesaals belegt ist
 BERICHT_ZEICHEN = 470  # nachricht.py setzt „@konto “ davor und schneidet nach 490 Zeichen ab
+# Teile der Aufarbeitung aus der Zeile „Aufarbeitung nach Art“ von tagesbetrieb.py --stand
+ARTEN = {"vortraege5": "Vorträge 5", "vortraege4": "Vorträge 4", "uebrige": "übrige", "eingang": "Eingang"}
+FELDNAMEN = {"vortraege5": "Vorträge 5", "vortraege4": "Vorträge 4", "uebrige": "Podcasts und Videos"}
 ENDLOS = datetime(9999, 1, 1)  # Ende im Dauerbetrieb; weit genug, dass auch ENDLOS + nachlauf gültig bleibt
 
 
@@ -345,8 +348,14 @@ class Dirigent:
             text = self.ausgabe([self.python(self.zettelkasten), "anreichern.py", "--stand"], self.zettelkasten)
             treffer = re.search(r"(\d+) bereit", text)
         elif name == "aufarbeitung":
-            text = self.ausgabe([self.python(self.lesesaal), "tagesbetrieb.py", "--stand"], self.lesesaal)
+            text = self.lesesaal_stand()
             treffer = re.search(r"Aufarbeitung \(A\): \d+ erledigt, (\d+) offen", text)
+        elif name in ARTEN:
+            teil = re.search(rf"{re.escape(ARTEN[name])}: (\d+) erledigt, (\d+) offen", self.lesesaal_stand())
+            if not teil:
+                return None, None, None
+            erledigt, offen = int(teil.group(1)), int(teil.group(2))
+            return offen, erledigt, erledigt + offen
         elif name == "sichtung":
             text = self.ausgabe([self.python(self.lesesaal), "vortraege.py", "--stand"], self.lesesaal)
             treffer = re.search(r"(\d+) offen", text)
@@ -365,6 +374,15 @@ class Dirigent:
         fertig = re.search(r"(\d+) (?:abgeschrieben|angereichert|bewertet)", text)
         gesamt = re.search(r"(\d+) (?:Bilder|Einheiten|Vorträge)\b", text)
         return offen, (int(fertig.group(1)) if fertig else None), (int(gesamt.group(1)) if gesamt else None)
+
+    def lesesaal_stand(self):
+        """Ausgabe von tagesbetrieb.py --stand. Bericht und Profil brauchen sie mehrfach hintereinander,
+        deshalb gilt eine Ausgabe eine Minute lang."""
+        jetzt = time.monotonic()
+        if getattr(self, "_stand_text", None) is None or jetzt - self._stand_zeit > 60:
+            self._stand_text = self.ausgabe([self.python(self.lesesaal), "tagesbetrieb.py", "--stand"], self.lesesaal)
+            self._stand_zeit = jetzt
+        return self._stand_text
 
     def archiviert(self, aufnahme):
         return (self.video_archiv / f"{aufnahme.name}.sha256").exists()
@@ -833,8 +851,21 @@ class Dirigent:
         zeilen.append("Offen:")
         for name in vorher:
             a, b = vorher[name], nachher.get(name)
-            zeilen.append(f"- {name} {'?' if a is None else a} → {'?' if b is None else b}")
+            if a == 0 and b == 0:
+                continue
+            zeile = f"- {name} {'?' if a is None else a} → {'?' if b is None else b}"
+            if name == "aufarbeitung":
+                teile = [(ARTEN[k], self.zaehlen(k)[0]) for k in ARTEN]
+                teile = [f"{art}: {offen:,}".replace(",", ".") for art, offen in teile if offen]
+                if teile:
+                    zeile += " (" + ", ".join(teile) + ")"
+            zeilen.append(zeile)
+        if zeilen[-1] == "Offen:":
+            zeilen[-1] = "Offen: nichts"
         zeilen.append(self.platz())
+        sicherung = self.sicherung()
+        if sicherung:
+            zeilen.append(sicherung)
         zeilen += self.vorfall_zeilen(BERICHT_ZEICHEN - len("\n".join(zeilen)) - 1)
         text = "\n".join(zeilen)
         try:
@@ -870,8 +901,8 @@ class Dirigent:
         gesamt_vorgabe = einst.get("gesamt", {})
         hoechst = self.zustand_lesen().get("hoechst", {})
         zeilen = []
-        for name in einst.get("felder", ["abschrift", "anreicherung", "aufarbeitung"])[:3]:
-            offen, erledigt, gesamt = zaehlung.get(name, (None, None, None))
+        for name in einst.get("felder", list(FELDNAMEN))[:3]:
+            offen, erledigt, gesamt = zaehlung[name] if name in zaehlung else self.zaehlen(name)
             if offen is None:
                 continue
             hoechst[name] = max(hoechst.get(name, 0), offen)
@@ -881,7 +912,7 @@ class Dirigent:
                 gesamt = gesamt_vorgabe.get(name) or hoechst[name]
             anteil = min(1.0, max(0.0, (gesamt - offen) / gesamt)) if gesamt else 1.0
             voll = round(anteil * 10)
-            zeilen.append(f"{name.capitalize()}|{'█' * voll}{'▒' * (10 - voll)} {anteil * 100:.0f} % · "
+            zeilen.append(f"{FELDNAMEN.get(name, name.capitalize())}|{'█' * voll}{'▒' * (10 - voll)} {anteil * 100:.0f} % · "
                           f"{offen:,} offen".replace(",", "."))
         self.zustand(hoechst=hoechst)
         zeilen.append(f"Letzter Lauf|{zeitraum(beginn, ende)}")
@@ -903,6 +934,37 @@ class Dirigent:
             self.log(f"  Profil: {meldung[-1] if meldung else f'Exit-Code {erg.returncode}'}")
         except (OSError, subprocess.TimeoutExpired) as fehler:
             self.log(f"  Profil fehlgeschlagen: {fehler}")
+
+    def sicherung(self):
+        """Letzte Sicherung laut Protokoll von daten-sichern ([sicherung] protokoll) als kurze Zeile.
+
+        Erfolg ist eine Zeile „… restic: … snapshot … saved“, Fehler eine Zeile mit FEHLER. Steht nach der
+        letzten erfolgreichen Sicherung ein Fehler oder ist sie älter als [sicherung] hoechstens_stunden
+        (Vorgabe 26), beginnt die Zeile mit „Achtung“. Abschalten mit [sicherung] aktiv = false."""
+        einst = self.konf.get("sicherung", {})
+        if not einst.get("aktiv", True):
+            return None
+        pfad = Path(os.path.expanduser(einst.get("protokoll", "~/.local/state/daten-sichern/protokoll.log")))
+        try:
+            zeilen = pfad.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return "Achtung: kein Protokoll der Sicherung"
+        erfolg, fehler = None, None
+        for zeile in zeilen:
+            zeit = re.match(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) (.*)", zeile)
+            if not zeit:
+                continue
+            if re.search(r"restic: .*snapshot \w+ saved", zeit.group(2)):
+                erfolg, fehler = datetime.fromisoformat(zeit.group(1)), None
+            elif "FEHLER" in zeit.group(2):
+                fehler = (datetime.fromisoformat(zeit.group(1)), zeit.group(2).replace("FEHLER:", "").strip())
+        if fehler:
+            return f"Achtung: Sicherung {fehler[0]:%d.%m. %H:%M} fehlgeschlagen ({fehler[1][:40]})"
+        if not erfolg:
+            return "Achtung: noch keine Sicherung im Protokoll"
+        if datetime.now() - erfolg > timedelta(hours=float(einst.get("hoechstens_stunden", 26))):
+            return f"Achtung: letzte Sicherung {erfolg:%d.%m. %H:%M}"
+        return f"Sicherung {erfolg:%d.%m. %H:%M}"
 
     def zustand_lesen(self):
         return json.loads(self.zustand_pfad.read_text(encoding="utf-8")) if self.zustand_pfad.exists() else {}

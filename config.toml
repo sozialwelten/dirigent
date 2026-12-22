@@ -53,10 +53,17 @@ aktiv = true                           # am Ende jedes Laufs ein kurzer Bericht 
 
 [profil]
 aktiv = true                           # am Ende jedes Laufs der Fortschritt als Balken in den Profilfeldern von @lesesaal, über lesesaal/profil.py
-felder = ["abschrift", "anreicherung", "aufarbeitung"]  # höchstens drei, das vierte Feld zeigt den letzten Lauf
+felder = ["vortraege5", "vortraege4", "uebrige"]  # höchstens drei, das vierte Feld zeigt den letzten Lauf
+# Möglich sind die Aufgaben aus [aufgaben] reihe und die Teile der Aufarbeitung: vortraege5, vortraege4,
+# uebrige (Podcasts und Videos) und eingang, aus der Zeile „Aufarbeitung nach Art“ von tagesbetrieb.py --stand.
 # Erledigt und Gesamtzahl kommen aus der --stand-Ausgabe der Programme. Nur wenn sie fehlen, gilt
 # eine Gesamtzahl von hier, etwa gesamt = { abschrift = 13457 }, sonst der höchste je gesehene Stand.
 gesamt = {}
+
+[sicherung]
+aktiv = true                           # im Bericht eine Zeile zur letzten Sicherung von daten-sichern (Repo werkzeuge)
+protokoll = "~/.local/state/daten-sichern/protokoll.log"
+hoechstens_stunden = 26                # ältere letzte Sicherung, Fehler danach oder kein Protokoll: Zeile mit „Achtung“
 
 [aufgaben]
 # Reihenfolge im Wechsel; eine Aufgabe ohne offene Arbeit wird übersprungen
