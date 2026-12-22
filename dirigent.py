@@ -924,9 +924,15 @@ class Dirigent:
         Abschalten mit [profil] aktiv = false. Ein Fehler hält nichts auf."""
         if not self.konf.get("profil", {}).get("aktiv", True):
             return
-        text = "\n".join(self.profil_felder(zaehlung, beginn, ende))
+        zeilen = self.profil_felder(zaehlung, beginn, ende)
+        # Felder, die der Dirigent schreiben kann oder früher geschrieben hat, aber jetzt nicht schreibt,
+        # nimmt profil.py heraus, damit sie nicht neben den neuen stehen bleiben.
+        jetzt = {zeile.split("|", 1)[0] for zeile in zeilen}
+        moeglich = {FELDNAMEN.get(n, n.capitalize()) for n in [*self.konf["aufgaben"]["reihe"], *ARTEN, *FELDNAMEN]}
+        entfernen = [a for name in sorted(moeglich - jetzt) for a in ("--entfernen", name)]
+        text = "\n".join(zeilen)
         try:
-            erg = subprocess.run([self.python(self.lesesaal), "profil.py", *(["--probe"] if probe else [])],
+            erg = subprocess.run([self.python(self.lesesaal), "profil.py", *(["--probe"] if probe else []), *entfernen],
                                  cwd=self.lesesaal, input=text, capture_output=True, text=True, timeout=120)
             meldung = (erg.stdout + erg.stderr).strip().splitlines()
             if probe:
