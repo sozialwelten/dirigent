@@ -925,11 +925,12 @@ class Dirigent:
         if not self.konf.get("profil", {}).get("aktiv", True):
             return
         zeilen = self.profil_felder(zaehlung, beginn, ende)
-        # Felder, die der Dirigent schreiben kann oder früher geschrieben hat, aber jetzt nicht schreibt,
-        # nimmt profil.py heraus, damit sie nicht neben den neuen stehen bleiben.
-        jetzt = {zeile.split("|", 1)[0] for zeile in zeilen}
+        # Alle Felder, die der Dirigent schreiben kann oder früher geschrieben hat, nimmt profil.py erst heraus
+        # und hängt die jetzigen dann in der Reihenfolge von [profil] felder an. So bleiben keine alten
+        # stehen, und „Letzter Lauf“ steht immer am Ende. Eigene Felder mit anderen Namen bleiben vorn.
         moeglich = {FELDNAMEN.get(n, n.capitalize()) for n in [*self.konf["aufgaben"]["reihe"], *ARTEN, *FELDNAMEN]}
-        entfernen = [a for name in sorted(moeglich - jetzt) for a in ("--entfernen", name)]
+        moeglich.add("Letzter Lauf")
+        entfernen = [a for name in sorted(moeglich) for a in ("--entfernen", name)]
         text = "\n".join(zeilen)
         try:
             erg = subprocess.run([self.python(self.lesesaal), "profil.py", *(["--probe"] if probe else []), *entfernen],
@@ -1295,12 +1296,15 @@ def befehl_umbenennen(dirigent, args):
 
 
 def befehl_profil(dirigent, args):
-    """Profilfelder jetzt schreiben, mit dem letzten Lauf aus zustand.json."""
+    """Profilfelder jetzt schreiben, mit dem letzten Lauf aus zustand.json. Läuft der Dirigent gerade,
+    ist das Ende in zustand.json noch das des vorigen Laufs; dann gilt als Ende jetzt."""
     z = dirigent.zustand_lesen()
     try:
         beginn, ende = datetime.fromisoformat(z["beginn"]), datetime.fromisoformat(z["ende"])
     except (KeyError, ValueError):
         beginn = ende = datetime.now()
+    if ende < beginn or laeuft(dirigent):
+        ende = datetime.now()
     zaehlung = {name: dirigent.zaehlen(name) for name in dirigent.konf["aufgaben"]["reihe"]}
     dirigent.profil_aktualisieren(zaehlung, beginn, ende, probe=args.probe)
 
