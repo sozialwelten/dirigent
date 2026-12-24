@@ -39,6 +39,8 @@ Eine Aufgabe ohne offene Arbeit wird übersprungen. Sind alle leer, endet ein La
 
 `dirigent start` ohne `--bis` läuft, bis `dirigent stopp` kommt. Ist nichts offen, kommt zwei Runden lang keine Aufgabe voran oder ist die Sperre des Lesesaals zwei Blöcke lang belegt, wartet der Dirigent `[dauerbetrieb] leerlauf_minuten` (Vorgabe 120) und schaut dann nach neuer Arbeit: Zettel holen und einlesen, Kursaufnahmen einsortieren und benennen, Vorträge pflegen, Finanzpresse, neue Transkripte. Die beiden letzten Fälle stehen als Vorfall im Bericht. Während des Leerlaufs wirkt ein Stoppsignal nach wenigen Sekunden.
 
+**Netzausfall:** Ob das Internet erreichbar ist, fragt der Dirigent über `netz.py` des Lesesaals. Die Aufarbeitung arbeitet ohne Netz von ihrem Vorrat geladener Folgen weiter (`[betrieb] vorrat` im Lesesaal, Vorgabe 30). Fehlt das Netz dem Lesesaal-Tagesbetrieb, endet er mit Exit-Code 4. Der Dirigent holt ihn nach, sobald das Netz wieder da ist, spätestens nach dem laufenden Block. Ebenso sendet er einen Bericht nach, der nicht verschickt werden konnte. Nach einem Neustart des Dirigenten ist diese Vormerkung weg, der Tagesbetrieb läuft dann ohnehin. Die Finanzpresse wartet auf das Netz. Im Leerlauf ohne Netz fragt der Dirigent alle fünf Minuten nach und macht weiter, sobald es zurück ist. Der Bericht nennt den Vorrat.
+
 Dazu kommen zwei feste Termine am Tag:
 
 | Termin | Vorgabe | Was |

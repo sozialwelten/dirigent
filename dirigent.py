@@ -88,6 +88,12 @@ Am Ende jedes Laufs und im Dauerbetrieb täglich zum Termin bericht: fertige Ein
 Karten und anderen Mastodon-Konten schreibt der Dirigent nie, das bleibt Handarbeit. Danach Bericht als Direktnachricht ([nachricht]) und der Fortschritt als Balken
 in den Profilfeldern des Lesesaal-Kontos ([profil]), beides über Skripte des Lesesaals.
 
+Netzausfall: Ob das Internet erreichbar ist, fragt der Dirigent über netz.py des Lesesaals. Endet der
+Tagesbetrieb ohne Netz mit Exit-Code 4 oder lässt sich ein Bericht nicht senden, holt der Dirigent beides
+nach, sobald das Netz wieder da ist, spätestens nach dem laufenden Block. Die Aufarbeitung arbeitet ohne
+Netz von ihrem Vorrat geladener Folgen weiter. Ein Leerlauf ohne Netz endet, wenn es zurückkommt.
+Anlass: In der Nacht zum 24.12.2026 fehlte das Netz mehrere Stunden, und der Tagesbetrieb fiel aus.
+
 Vor jeder Aufgabe entlädt der Dirigent alle Modelle aus Ollama, damit das Modell der nächsten Aufgabe ganz
 auf die Grafikkarten passt (siehe modelle_entladen). Abschalten mit [ollama] entladen = false.
 
@@ -117,6 +123,8 @@ from pathlib import Path
 PROJEKT = Path(__file__).resolve().parent
 NEUSTART_AUFGABEN = ("abschrift", "anreicherung", "aufarbeitung", "sichtung")
 SPERRE_BELEGT = 5      # Exit-Code der Aufgaben, wenn die Sperre des Lesesaals belegt ist
+KEIN_NETZ = 4          # Exit-Code von netz.py, Tagesbetrieb und nachricht.py ohne Netz
+NETZ_PRUEFEN = timedelta(minutes=5)  # so oft wird im Leerlauf ohne Netz neu gefragt
 BERICHT_ZEICHEN = 470  # nachricht.py setzt „@konto “ davor und schneidet nach 490 Zeichen ab
 # Teile der Aufarbeitung aus der Zeile „Aufarbeitung nach Art“ von tagesbetrieb.py --stand
 ARTEN = {"vortraege5": "Vorträge 5", "vortraege4": "Vorträge 4", "uebrige": "übrige", "eingang": "Eingang"}
@@ -191,6 +199,8 @@ class Dirigent:
         self.vorfaelle = []    # beendete Schritte, Exit-Codes ungleich 0, Warnungen
         self.beendet = False   # wurde der letzte Schritt vom Dirigenten beendet?
         self.zettel = {}       # geholt und geschrieben, für den Bericht
+        self.tagesbetrieb_offen = False  # Tagesbetrieb ohne Netz ausgefallen, wird nachgeholt
+        self.berichte_offen = []         # (Text, Kennung) nicht gesendeter Berichte
 
     # Hilfen
 
@@ -447,6 +457,29 @@ class Dirigent:
 
     # Aufgaben
 
+    def netz_da(self):
+        """Ist das Internet erreichbar? Im Zweifel ja, damit ein Fehler hier nichts aufhält."""
+        if not (self.lesesaal / "netz.py").exists():
+            return True
+        try:
+            return subprocess.run([self.python(self.lesesaal), "netz.py"], cwd=self.lesesaal,
+                                  capture_output=True, timeout=60).returncode != KEIN_NETZ
+        except (OSError, subprocess.TimeoutExpired):
+            return True
+
+    def nachholen(self, ende):
+        """Ist das Netz wieder da, ausgefallenen Tagesbetrieb und nicht gesendete Berichte nachholen."""
+        if not (self.tagesbetrieb_offen or self.berichte_offen) or not self.netz_da():
+            return
+        offen, self.berichte_offen = self.berichte_offen, []
+        for text, kennung in offen:
+            self.log("Bericht nachsenden")
+            self.bericht_senden(text, kennung)
+        if self.tagesbetrieb_offen:
+            self.log("Netz wieder da, Tagesbetrieb nachholen")
+            self.neues_holen(bestandsbericht=False)
+            self.neues_einlaufen(ende, lesesaal=True, lesesaal_zuerst=True)
+
     def finanzpresse_offen(self):
         """Wie viele Zeitungsausgaben offen sind, laut finanzpresse.py --stand; 0, wenn abgeschaltet."""
         if not self.konf.get("finanzpresse", {}).get("aktiv", True):
@@ -459,6 +492,9 @@ class Dirigent:
         """Neue oder unfertige Zeitungsausgaben auswerten. Exit-Code 3 (Stopp, Frist) und 5 (Sperre belegt)
         sind keine Vorfälle: Der Stand bleibt, der nächste Aufruf macht weiter."""
         if self.gestoppt() or datetime.now() >= bis or not self.finanzpresse_offen():
+            return
+        if not self.netz_da():
+            self.log("Finanzpresse: kein Netz für Wikipedia und Hochladen, wartet")
             return
         self.zustand(aufgabe="finanzpresse", seit=datetime.now().isoformat(timespec="seconds"), block_bis="")
         self.log("Finanzpresse")
@@ -478,6 +514,7 @@ class Dirigent:
             bis = min(bis, datetime.now() + self.tagesbetrieb_hoechstens)
         self.zustand(aufgabe="lesesaal", seit=datetime.now().isoformat(timespec="seconds"), block_bis="")
         self.log("Lesesaal-Tagesbetrieb")
+        self.tagesbetrieb_offen = False
         self.modelle_entladen()
         code, sek = self.mit_sperre_warten(
             "lesesaal", [self.python(self.lesesaal), "tagesbetrieb.py", "--ohne-archiv"], self.lesesaal,
@@ -486,6 +523,9 @@ class Dirigent:
         self.bloecke.append(("lesesaal", sek))
         if code == SPERRE_BELEGT:
             self.vorfaelle.append(f"Lesesaal-Tagesbetrieb ausgelassen, Sperre belegt ({datetime.now():%H:%M})")
+        elif code == KEIN_NETZ and not self.beendet:
+            self.tagesbetrieb_offen = True
+            self.vorfaelle.append(f"Lesesaal ohne Netz ({datetime.now():%H:%M}), wird nachgeholt")
         elif code and not self.beendet:
             self.vorfaelle.append(f"lesesaal Exit-Code {code} ({datetime.now():%H:%M})")
 
@@ -862,19 +902,31 @@ class Dirigent:
             zeilen.append(zeile)
         if zeilen[-1] == "Offen:":
             zeilen[-1] = "Offen: nichts"
+        vorrat = re.search(r"Vorrat: (\d+) Folgen", self.lesesaal_stand())
+        if vorrat:
+            zeilen.append(f"Vorrat ohne Netz: {vorrat.group(1)} Folgen")
         zeilen.append(self.platz())
         sicherung = self.sicherung()
         if sicherung:
             zeilen.append(sicherung)
         zeilen += self.vorfall_zeilen(BERICHT_ZEICHEN - len("\n".join(zeilen)) - 1)
-        text = "\n".join(zeilen)
+        self.bericht_senden("\n".join(zeilen), f"dirigent-{beginn:%Y%m%d%H%M}")
+
+    def bericht_senden(self, text, kennung):
+        """Direktnachricht über nachricht.py. Ist Mastodon nicht erreichbar, bleibt der Bericht für nachholen vorgemerkt.
+
+        nachricht.py wiederholt selbst mit Pausen von zusammen knapp 4 min, dazu kommen die Zeitgrenzen der Anfragen."""
         try:
-            erg = subprocess.run([self.python(self.lesesaal), "nachricht.py", "--kennung",
-                                  f"dirigent-{beginn:%Y%m%d%H%M}"], cwd=self.lesesaal, input=text,
-                                 capture_output=True, text=True, timeout=120)
+            erg = subprocess.run([self.python(self.lesesaal), "nachricht.py", "--kennung", kennung],
+                                 cwd=self.lesesaal, input=text, capture_output=True, text=True, timeout=600)
             meldung = (erg.stdout + erg.stderr).strip().splitlines()
             self.log(f"  Bericht: {meldung[-1] if meldung else f'Exit-Code {erg.returncode}'}")
-        except (OSError, subprocess.TimeoutExpired) as fehler:
+            if erg.returncode == KEIN_NETZ:
+                self.berichte_offen.append((text, kennung))
+        except subprocess.TimeoutExpired:
+            self.log("  Bericht nicht gesendet, wird nachgeholt")
+            self.berichte_offen.append((text, kennung))
+        except OSError as fehler:
             self.log(f"  Bericht fehlgeschlagen: {fehler}")
 
     def vorfall_zeilen(self, platz):
@@ -1053,9 +1105,16 @@ class Dirigent:
         bis = min([datetime.now() + self.leerlauf_dauer, ende, *self.termine.values()])
         self.zustand(aufgabe="leerlauf", seit=datetime.now().isoformat(timespec="seconds"),
                      block_bis=bis.isoformat(timespec="minutes"))
-        self.log(f"Leerlauf bis {bis:%H:%M}")
+        ohne_netz = not self.netz_da()
+        self.log(f"Leerlauf bis {bis:%H:%M}" + (", kein Netz" if ohne_netz else ""))
+        pruefen = datetime.now() + NETZ_PRUEFEN
         while datetime.now() < bis and not self.gestoppt():
             time.sleep(10)
+            if ohne_netz and datetime.now() >= pruefen:
+                if self.netz_da():
+                    self.log("Netz wieder da, Leerlauf beendet")
+                    return
+                pruefen = datetime.now() + NETZ_PRUEFEN
 
     def berichten(self, abschnitt, vorher, reihe, grund):
         """Zettel schreiben, Bericht und Profil über die Zeit seit abschnitt."""
@@ -1105,6 +1164,7 @@ class Dirigent:
                 self.neues_einlaufen(ende, lesesaal=True, lesesaal_zuerst=True)
                 ohne_fortschritt, gesperrt, nach_leerlauf = 0, 0, False
                 continue
+            self.nachholen(ende)
             if nach_leerlauf:
                 nach_leerlauf = False
                 self.log("Nach neuer Arbeit schauen")
